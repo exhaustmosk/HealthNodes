@@ -1,23 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
-import { LayoutAnimation, Platform, Text, TouchableOpacity, UIManager, View } from "react-native";
+import { ActivityIndicator, LayoutAnimation, Platform, Text, TouchableOpacity, UIManager, View } from "react-native";
 
 import { ScreenShell } from "@/components/ScreenShell";
 import { colors } from "@/constants/theme";
-
-type Request = {
-  id: string;
-  entity: string;
-  doctor: string;
-  department: string;
-  purpose: string;
-  requestedDate: string;
-  requestedNodes: readonly string[];
-  notRequestedNodes: readonly string[];
-  accessDuration: string;
-  riskScore: string;
-  aiSummary: string;
-  verified: boolean;
-};
+import type { AccessRequest, RequestStatus } from "@/lib/models";
 
 if (
   Platform.OS === "android" &&
@@ -30,13 +16,18 @@ if (
 export function RequestDetailView({
   request,
   onBack,
+  onDecide,
+  deciding = false,
 }: {
-  request: Request;
+  request: AccessRequest;
   onBack: () => void;
+  onDecide?: (decision: RequestStatus) => void;
+  deciding?: boolean;
 }) {
-  const handleAction = () => {
+  const handleAction = (decision: RequestStatus) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    onBack();
+    if (onDecide) onDecide(decision);
+    else onBack();
   };
 
   return (
@@ -157,7 +148,8 @@ export function RequestDetailView({
       <View className="mt-6 flex-row gap-3">
         <TouchableOpacity
           activeOpacity={0.75}
-          onPress={handleAction}
+          disabled={deciding}
+          onPress={() => handleAction("rejected")}
           className="flex-1 items-center justify-center rounded-2xl border border-hairline bg-surface py-4"
         >
           <Text className="text-sm font-semibold text-text-secondary">Reject</Text>
@@ -165,9 +157,11 @@ export function RequestDetailView({
 
         <TouchableOpacity
           activeOpacity={0.85}
-          onPress={handleAction}
-          className="flex-1 items-center justify-center rounded-2xl bg-accent py-4"
+          disabled={deciding}
+          onPress={() => handleAction("approved")}
+          className="flex-1 flex-row items-center justify-center gap-2 rounded-2xl bg-accent py-4"
         >
+          {deciding ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
           <Text className="text-sm font-bold text-white">Approve Access</Text>
         </TouchableOpacity>
       </View>

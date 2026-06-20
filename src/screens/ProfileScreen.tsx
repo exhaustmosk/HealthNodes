@@ -5,8 +5,9 @@ import { Card } from "@/components/Card";
 import { ScreenShell } from "@/components/ScreenShell";
 import { SectionHeader } from "@/components/SectionHeader";
 import { assets } from "@/constants/assets";
-import { MOCK_USER } from "@/constants/mockData";
 import { colors } from "@/constants/theme";
+import { useAuth } from "@/context/AuthContext";
+import { useProfile } from "@/hooks/useHealthData";
 
 const SETTINGS = [
   { id: "security", label: "Security & Keys", icon: "lock-closed-outline" },
@@ -16,6 +17,9 @@ const SETTINGS = [
 ] as const;
 
 export default function ProfileScreen() {
+  const { data: profile } = useProfile();
+  const { signOut } = useAuth();
+
   return (
     <ScreenShell>
       <View className="items-center pt-4">
@@ -27,9 +31,13 @@ export default function ProfileScreen() {
           />
         </View>
         <Text className="mt-4 text-xl font-bold text-text-primary">
-          {MOCK_USER.name}
+          {profile?.fullName ?? "Vault Owner"}
         </Text>
-        <Text className="mt-1 text-sm text-text-muted">Vault Owner · E2EE Active</Text>
+        <Text className="mt-1 text-sm text-text-muted">
+          {profile?.healthHandle
+            ? `@${profile.healthHandle} · E2EE Active`
+            : "Vault Owner · E2EE Active"}
+        </Text>
       </View>
 
       <View className="mt-8">
@@ -43,7 +51,9 @@ export default function ProfileScreen() {
                 Your vault is fully protected
               </Text>
             </View>
-            <Text className="text-2xl font-bold text-accent">98%</Text>
+            <Text className="text-2xl font-bold text-accent">
+              {profile ? `${profile.securityScore}%` : "—"}
+            </Text>
           </View>
         </Card>
       </View>
@@ -72,6 +82,15 @@ export default function ProfileScreen() {
           ))}
         </View>
       </View>
+
+      <TouchableOpacity
+        activeOpacity={0.8}
+        onPress={signOut}
+        className="mt-8 flex-row items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 py-4"
+      >
+        <Ionicons name="log-out-outline" size={18} color="#EF4444" />
+        <Text className="text-sm font-bold text-red-500">Sign Out</Text>
+      </TouchableOpacity>
     </ScreenShell>
   );
 }

@@ -12,27 +12,38 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useAuth } from "@/context/AuthContext";
 import { colors } from "@/constants/theme";
 
 type LoginScreenProps = {
-  onLoginSuccess: () => void;
   onNavigateSignUp: () => void;
 };
 
-export default function LoginScreen({
-  onLoginSuccess,
-  onNavigateSignUp,
-}: LoginScreenProps) {
-  const [handle, setHandle] = useState("");
+export default function LoginScreen({ onNavigateSignUp }: LoginScreenProps) {
+  const { signIn, isConfigured } = useAuth();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [focused, setFocused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [focusedField, setFocusedField] = useState<"email" | "password" | null>(
+    null,
+  );
 
-  const authorize = () => {
+  const authorize = async () => {
+    if (!email.trim() || !password) {
+      setError("Enter your email and password.");
+      return;
+    }
+    setError(null);
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      await signIn(email, password);
+      // On success the auth gate routes into the vault automatically.
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Sign-in failed.");
+    } finally {
       setIsLoading(false);
-      onLoginSuccess();
-    }, 1000);
+    }
   };
 
   return (
@@ -61,6 +72,17 @@ export default function LoginScreen({
             Sovereign Health Vault
           </Text>
 
+          {!isConfigured ? (
+            <View className="mt-6 rounded-2xl border border-amber-300 bg-amber-50 p-4">
+              <Text className="text-xs leading-5 text-amber-800">
+                Supabase isn&apos;t configured yet. Copy{" "}
+                <Text className="font-bold">.env.example</Text> to{" "}
+                <Text className="font-bold">.env</Text>, add your project URL and
+                anon key, then restart Expo.
+              </Text>
+            </View>
+          ) : null}
+
           {/* Sign-in card */}
           <View className="mt-10 rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">
             <Text className="text-sm font-semibold uppercase tracking-wider text-text-muted">
@@ -68,21 +90,44 @@ export default function LoginScreen({
             </Text>
 
             <Text className="mt-4 text-sm font-medium text-text-secondary">
-              Patient ID / Handle
+              Email
             </Text>
             <TextInput
-              value={handle}
-              onChangeText={setHandle}
-              placeholder="e.g., riya.healthnode"
+              value={email}
+              onChangeText={setEmail}
+              placeholder="riya@example.com"
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               autoCorrect={false}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
+              keyboardType="email-address"
+              onFocus={() => setFocusedField("email")}
+              onBlur={() => setFocusedField(null)}
               className={`mt-2 rounded-2xl border bg-white px-4 py-4 text-base text-text-primary ${
-                focused ? "border-accent" : "border-gray-200"
+                focusedField === "email" ? "border-accent" : "border-gray-200"
               }`}
             />
+
+            <Text className="mt-4 text-sm font-medium text-text-secondary">
+              Password
+            </Text>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder="••••••••"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              autoCapitalize="none"
+              onFocus={() => setFocusedField("password")}
+              onBlur={() => setFocusedField(null)}
+              onSubmitEditing={authorize}
+              className={`mt-2 rounded-2xl border bg-white px-4 py-4 text-base text-text-primary ${
+                focusedField === "password" ? "border-accent" : "border-gray-200"
+              }`}
+            />
+
+            {error ? (
+              <Text className="mt-3 text-sm font-medium text-red-500">{error}</Text>
+            ) : null}
 
             <TouchableOpacity
               activeOpacity={0.85}
@@ -94,7 +139,7 @@ export default function LoginScreen({
                 <View className="flex-row items-center gap-2">
                   <ActivityIndicator size="small" color="#FFFFFF" />
                   <Text className="text-sm font-semibold text-white">
-                    Signing challenge string client-side…
+                    Authorizing & unlocking vault…
                   </Text>
                 </View>
               ) : (

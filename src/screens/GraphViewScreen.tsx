@@ -9,30 +9,14 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
+import { ErrorState } from "@/components/QueryStates";
 import { colors } from "@/constants/theme";
+import { useGraph } from "@/hooks/useHealthData";
+import type { GraphPayload, NodeGroup } from "@/lib/database.types";
 
 // ─── 5-Tier network matrix ───────────────────────────────────────────────────
 
-type NodeGroup = "Root" | "Hub" | "SubHub" | "LeafData" | "Alert";
 type LayoutMode = "force" | "radial" | "tree";
-
-type GraphNode = {
-  id: string;
-  group: NodeGroup;
-  level: 0 | 1 | 2 | 3;
-  isAlert?: boolean;
-  fx?: number;
-  fy?: number;
-};
-
-type GraphLink = {
-  source: string;
-  target: string;
-  /** Dotted inter-link when true; solid tree link when false/omitted. */
-  isCrossLink?: boolean;
-};
-
-const ROOT_ID = "Riya";
 
 /** Monochromatic blue hierarchy + single red alert accent. */
 const GROUP_COLORS: Record<NodeGroup, string> = {
@@ -68,49 +52,27 @@ const TIER_LABELS: Record<NodeGroup, string> = {
   Alert: "Tier 3 · Alert",
 };
 
-const NODES: GraphNode[] = [
-  { id: ROOT_ID, group: "Root", level: 0, fx: 0, fy: 0 },
-
-  { id: "Medical profile", group: "Hub", level: 1 },
-  { id: "Medical history", group: "Hub", level: 1 },
-  { id: "Security", group: "Hub", level: 1 },
-
-  { id: "Medications", group: "SubHub", level: 2 },
-  { id: "Providers", group: "SubHub", level: 2 },
-
-  { id: "Atorvastatin 20mg", group: "LeafData", level: 3 },
-  { id: "City General", group: "LeafData", level: 3 },
-  { id: "Dr. Amit Patel", group: "LeafData", level: 3 },
-  { id: "Alert Flag #0241", group: "Alert", level: 3, isAlert: true },
-];
-
-const LINKS: GraphLink[] = [
-  // Solid tree links
-  { source: ROOT_ID, target: "Medical profile" },
-  { source: ROOT_ID, target: "Medical history" },
-  { source: ROOT_ID, target: "Security" },
-  { source: "Medical profile", target: "Medications" },
-  { source: "Medications", target: "Atorvastatin 20mg" },
-  { source: "Medical history", target: "Providers" },
-  { source: "Providers", target: "City General" },
-
-  // Dotted inter-links (cross-silo)
-  { source: "Atorvastatin 20mg", target: "Dr. Amit Patel", isCrossLink: true },
-  { source: "Dr. Amit Patel", target: "City General", isCrossLink: true },
-  { source: "Atorvastatin 20mg", target: "Alert Flag #0241", isCrossLink: true },
-];
-
 // ─── WebView HTML bundle ─────────────────────────────────────────────────────
 
-function buildGraphHtml(): string {
+function buildGraphHtml(payload: GraphPayload): string {
   const dataJson = JSON.stringify({
-    nodes: NODES.map((n) => ({
-      ...n,
+    nodes: payload.nodes.map((n) => ({
+      id: n.id,
+      label: n.label,
+      group: n.group,
+      level: n.level,
+      isAlert: n.isAlert,
       color: GROUP_COLORS[n.group],
       radius: GROUP_RADIUS[n.group],
       minZoom: GROUP_MIN_ZOOM[n.group],
+      fx: n.group === "Root" ? 0 : undefined,
+      fy: n.group === "Root" ? 0 : undefined,
     })),
-    links: LINKS,
+    links: payload.links.map((l) => ({
+      source: l.source,
+      target: l.target,
+      isCrossLink: l.isCrossLink,
+    })),
   });
 
   // Embedded JS avoids template literals / ${} (only ${dataJson} is injected).
@@ -130,7 +92,8 @@ function buildGraphHtml(): string {
     <script>
       (function () {
         var DATA = ${dataJson};
-        var ROOT_ID = ${JSON.stringify(ROOT_ID)};
+        var ROOT_ID = null;
+        DATA.nodes.forEach(function (n) { if (n.group === 'Root') ROOT_ID = n.id; });
         var state = { layout: 'force', spacing: 1 };
         var Graph = null;
         var rootNode = null;
@@ -260,8 +223,6 @@ function buildGraphHtml(): string {
                 ctx.lineWidth = 0.8; ctx.strokeStyle = '#93C5FD'; ctx.stroke();
               }
 
-              // Zoom-aware labels: big tiers reveal when zoomed out, leaves
-              // only reveal once zoomed in close.
               var minZoom = node.minZoom || 0;
               if (globalScale >= minZoom) {
                 var fontSize = (node.level === 0 ? 14 : 11) / globalScale;
@@ -269,7 +230,7 @@ function buildGraphHtml(): string {
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'top';
                 ctx.fillStyle = node.isAlert ? '#B91C1C' : '#0F172A';
-                ctx.fillText(node.id, node.x, node.y + r + fontSize * 0.35);
+                ctx.fillText(node.label, node.x, node.y + r + fontSize * 0.35);
               }
             })
             .nodePointerAreaPaint(function (node, color, ctx) {
@@ -281,12 +242,11 @@ function buildGraphHtml(): string {
             })
             .onNodeClick(function (node) {
               post({
-                type: 'select', id: node.id, group: node.group,
+                type: 'select', id: node.id, label: node.label, group: node.group,
                 level: node.level, isAlert: !!node.isAlert
               });
             })
             .onNodeDrag(function (node) {
-              // The root can never be dragged away from the origin.
               if (node.id === ROOT_ID) { node.fx = 0; node.fy = 0; }
             })
             .onBackgroundClick(function () { post({ type: 'deselect' }); });
@@ -367,7 +327,6 @@ function ControlsPanel({
 }) {
   return (
     <View className="mt-3 rounded-2xl border border-hairline bg-surface p-4">
-      {/* Layout segmented control */}
       <Text className="text-xs font-semibold uppercase tracking-wider text-text-muted">
         Layout
       </Text>
@@ -402,7 +361,6 @@ function ControlsPanel({
         })}
       </View>
 
-      {/* Spacing stepper */}
       <View className="mt-4 flex-row items-center justify-between">
         <Text className="text-xs font-semibold uppercase tracking-wider text-text-muted">
           Spacing
@@ -428,7 +386,6 @@ function ControlsPanel({
         </View>
       </View>
 
-      {/* Actions */}
       <View className="mt-4 flex-row gap-2">
         <TouchableOpacity
           activeOpacity={0.8}
@@ -453,6 +410,7 @@ function ControlsPanel({
 
 type SelectedNode = {
   id: string;
+  label: string;
   group: NodeGroup;
   level: number;
   isAlert: boolean;
@@ -497,7 +455,7 @@ function NodeInfoSheet({
             </Text>
           </View>
           <Text className="mt-2 text-xl font-bold text-text-primary">
-            {node.id}
+            {node.label}
           </Text>
         </View>
 
@@ -562,26 +520,33 @@ function NodeInfoSheet({
 
 export default function GraphViewScreen() {
   const webRef = useRef<WebView>(null);
+  const { data: payload, isLoading, isError, refetch } = useGraph();
   const [selectedNode, setSelectedNode] = useState<SelectedNode | null>(null);
   const [ready, setReady] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [layout, setLayout] = useState<LayoutMode>("force");
   const [spacing, setSpacing] = useState(1);
 
-  const html = useMemo(() => buildGraphHtml(), []);
+  const html = useMemo(
+    () => (payload ? buildGraphHtml(payload) : ""),
+    [payload],
+  );
 
   const connections = useMemo(() => {
-    if (!selectedNode) return [];
+    if (!selectedNode || !payload) return [];
+    const labelById = new Map(payload.nodes.map((n) => [n.id, n.label]));
     const names = new Set<string>();
-    LINKS.forEach((link) => {
-      if (link.source === selectedNode.id) names.add(link.target);
-      if (link.target === selectedNode.id) names.add(link.source);
+    payload.links.forEach((link) => {
+      if (link.source === selectedNode.id)
+        names.add(labelById.get(link.target) ?? link.target);
+      if (link.target === selectedNode.id)
+        names.add(labelById.get(link.source) ?? link.source);
     });
     return Array.from(names);
-  }, [selectedNode]);
+  }, [selectedNode, payload]);
 
-  const sendControl = (payload: Record<string, unknown>) => {
-    const json = JSON.stringify(payload);
+  const sendControl = (payloadObj: Record<string, unknown>) => {
+    const json = JSON.stringify(payloadObj);
     webRef.current?.injectJavaScript(
       `if(window.applyControl){window.applyControl(${JSON.stringify(json)});} true;`,
     );
@@ -605,17 +570,18 @@ export default function GraphViewScreen() {
 
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
-      const payload = JSON.parse(event.nativeEvent.data);
-      if (payload.type === "ready") {
+      const msg = JSON.parse(event.nativeEvent.data);
+      if (msg.type === "ready") {
         setReady(true);
-      } else if (payload.type === "select") {
+      } else if (msg.type === "select") {
         setSelectedNode({
-          id: payload.id,
-          group: payload.group,
-          level: payload.level,
-          isAlert: !!payload.isAlert,
+          id: msg.id,
+          label: msg.label,
+          group: msg.group,
+          level: msg.level,
+          isAlert: !!msg.isAlert,
         });
-      } else if (payload.type === "deselect") {
+      } else if (msg.type === "deselect") {
         setSelectedNode(null);
       }
     } catch {
@@ -628,7 +594,7 @@ export default function GraphViewScreen() {
       <View className="px-5 pb-3 pt-1">
         <Text className="text-2xl font-bold text-text-primary">Health Brain</Text>
         <Text className="mt-1 text-sm text-text-secondary">
-          Riya&apos;s 5-tier knowledge graph. Tap any node to inspect it.
+          Your 5-tier knowledge graph. Tap any node to inspect it.
         </Text>
 
         <View className="mt-4 flex-row items-stretch gap-2">
@@ -663,20 +629,26 @@ export default function GraphViewScreen() {
       </View>
 
       <View className="mx-3 flex-1 overflow-hidden rounded-3xl border border-hairline bg-surface">
-        <WebView
-          ref={webRef}
-          originWhitelist={["*"]}
-          source={{ html }}
-          onMessage={handleMessage}
-          javaScriptEnabled
-          domStorageEnabled
-          scrollEnabled={false}
-          bounces={false}
-          androidLayerType="hardware"
-          style={{ backgroundColor: "#FFFFFF" }}
-        />
+        {isError ? (
+          <View className="flex-1 items-center justify-center p-6">
+            <ErrorState onRetry={() => refetch()} message="Couldn't load your graph." />
+          </View>
+        ) : payload ? (
+          <WebView
+            ref={webRef}
+            originWhitelist={["*"]}
+            source={{ html }}
+            onMessage={handleMessage}
+            javaScriptEnabled
+            domStorageEnabled
+            scrollEnabled={false}
+            bounces={false}
+            androidLayerType="hardware"
+            style={{ backgroundColor: "#FFFFFF" }}
+          />
+        ) : null}
 
-        {!ready ? (
+        {!ready || isLoading ? (
           <View className="absolute inset-0 items-center justify-center bg-surface">
             <ActivityIndicator size="large" color={colors.accent} />
             <Text className="mt-3 text-sm text-text-muted">

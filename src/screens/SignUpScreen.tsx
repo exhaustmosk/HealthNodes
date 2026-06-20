@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useAuth } from "@/context/AuthContext";
 import { colors } from "@/constants/theme";
 
 const SEED_PHRASE = [
@@ -21,26 +22,49 @@ const SEED_PHRASE = [
 ] as const;
 
 type SignUpScreenProps = {
-  onSignUpSuccess: () => void;
   onNavigateLogin: () => void;
 };
 
-export default function SignUpScreen({
-  onSignUpSuccess,
-  onNavigateLogin,
-}: SignUpScreenProps) {
+export default function SignUpScreen({ onNavigateLogin }: SignUpScreenProps) {
+  const { signUp } = useAuth();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [fullName, setFullName] = useState("");
   const [healthHandle, setHealthHandle] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [keysGenerated, setKeysGenerated] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const finish = () => {
+  const goToStep2 = () => {
+    if (!fullName.trim() || !healthHandle.trim()) {
+      setError("Enter your name and a health handle.");
+      return;
+    }
+    if (!email.trim() || password.length < 6) {
+      setError("Enter an email and a password of at least 6 characters.");
+      return;
+    }
+    setError(null);
+    setStep(2);
+  };
+
+  const finish = async () => {
+    setError(null);
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      await signUp({ email, password, fullName, healthHandle });
+      // If email confirmation is disabled, a session exists and the auth gate
+      // routes into the vault. Otherwise prompt the user to confirm.
+      setNotice(
+        "Vault created. If email confirmation is enabled, confirm via the link we sent, then sign in.",
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Sign-up failed.");
+    } finally {
       setIsLoading(false);
-      onSignUpSuccess();
-    }, 1000);
+    }
   };
 
   const progress = step === 1 ? 0.33 : step === 2 ? 0.66 : 1;
@@ -79,6 +103,18 @@ export default function SignUpScreen({
             />
           </View>
 
+          {error ? (
+            <Text className="mt-4 text-sm font-medium text-red-500">{error}</Text>
+          ) : null}
+          {notice ? (
+            <View className="mt-4 rounded-2xl border border-accent/20 bg-accent-light p-4">
+              <Text className="text-sm font-medium text-accent-deep">{notice}</Text>
+              <TouchableOpacity onPress={onNavigateLogin} className="mt-2">
+                <Text className="text-sm font-bold text-accent-deep">Go to Sign In →</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           {/* Step 1 — Identity */}
           {step === 1 ? (
             <View className="mt-8 rounded-3xl border border-gray-200 bg-white p-6">
@@ -110,9 +146,32 @@ export default function SignUpScreen({
                 className="mt-2 rounded-2xl border border-gray-200 bg-white px-4 py-4 text-base text-text-primary"
               />
 
+              <Text className="mt-4 text-sm font-medium text-text-secondary">Email</Text>
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="riya@example.com"
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                className="mt-2 rounded-2xl border border-gray-200 bg-white px-4 py-4 text-base text-text-primary"
+              />
+
+              <Text className="mt-4 text-sm font-medium text-text-secondary">Password</Text>
+              <TextInput
+                value={password}
+                onChangeText={setPassword}
+                placeholder="At least 6 characters"
+                placeholderTextColor={colors.textMuted}
+                secureTextEntry
+                autoCapitalize="none"
+                className="mt-2 rounded-2xl border border-gray-200 bg-white px-4 py-4 text-base text-text-primary"
+              />
+
               <TouchableOpacity
                 activeOpacity={0.85}
-                onPress={() => setStep(2)}
+                onPress={goToStep2}
                 className="mt-6 items-center rounded-2xl bg-accent py-4"
               >
                 <Text className="text-base font-bold text-white">

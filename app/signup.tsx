@@ -5,10 +5,5 @@ import SignUpScreen from "../src/screens/SignUpScreen";
 export default function SignUpRoute() {
   const router = useRouter();
 
-  return (
-    <SignUpScreen
-      onSignUpSuccess={() => router.replace("/(tabs)")}
-      onNavigateLogin={() => router.back()}
-    />
-  );
+  return <SignUpScreen onNavigateLogin={() => router.back()} />;
 }

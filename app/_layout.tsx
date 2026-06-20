@@ -1,14 +1,68 @@
 import "../global.css";
 
-import { Stack } from "expo-router";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
+import { ActivityIndicator, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { useEnsureSeeded } from "@/hooks/useHealthData";
+import { queryClient } from "@/lib/queryClient";
 import { colors } from "@/constants/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+function AuthGate() {
+  const { session, initializing, isConfigured } = useAuth();
+  const segments = useSegments();
+  const router = useRouter();
+
+  // Seed demo content for the signed-in user (no-op once seeded).
+  useEnsureSeeded();
+
+  useEffect(() => {
+    if (initializing) return;
+
+    const root = segments[0] as string | undefined;
+    const onAuthScreen = root === undefined || root === "signup";
+
+    // When Supabase isn't configured yet, leave the user on the auth screens
+    // (they render a helpful "connect Supabase" message).
+    if (!isConfigured) return;
+
+    if (session && onAuthScreen) {
+      router.replace("/(tabs)");
+    } else if (!session && !onAuthScreen) {
+      router.replace("/");
+    }
+  }, [session, initializing, isConfigured, segments, router]);
+
+  if (initializing) {
+    return (
+      <View className="flex-1 items-center justify-center bg-canvas">
+        <ActivityIndicator size="large" color={colors.accent} />
+      </View>
+    );
+  }
+
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        contentStyle: { backgroundColor: colors.canvas },
+      }}
+    >
+      <Stack.Screen name="index" />
+      <Stack.Screen name="signup" />
+      <Stack.Screen name="upload" />
+      <Stack.Screen name="consent" />
+      <Stack.Screen name="(tabs)" />
+    </Stack>
+  );
+}
 
 export default function RootLayout() {
   useEffect(() => {
@@ -16,20 +70,13 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <SafeAreaProvider>
-      <StatusBar style="dark" />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.canvas },
-        }}
-      >
-        <Stack.Screen name="index" />
-        <Stack.Screen name="signup" />
-        <Stack.Screen name="upload" />
-        <Stack.Screen name="consent" />
-        <Stack.Screen name="(tabs)" />
-      </Stack>
-    </SafeAreaProvider>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <SafeAreaProvider>
+          <StatusBar style="dark" />
+          <AuthGate />
+        </SafeAreaProvider>
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }

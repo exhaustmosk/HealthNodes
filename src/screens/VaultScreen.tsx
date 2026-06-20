@@ -12,15 +12,11 @@ import {
 } from "react-native";
 
 import { CategoryRow } from "@/components/CategoryRow";
+import { EmptyState, ErrorState, LoadingState } from "@/components/QueryStates";
 import { ScreenShell } from "@/components/ScreenShell";
 import { colors } from "@/constants/theme";
-import {
-  getCategoryById,
-  getRecordById,
-  VAULT_CATEGORIES,
-  type VaultRecord,
-  type VaultRecordStatus,
-} from "@/constants/vaultData";
+import { useVaultCategories } from "@/hooks/useHealthData";
+import type { VaultCategory, VaultRecord, VaultRecordStatus } from "@/lib/models";
 
 if (
   Platform.OS === "android" &&
@@ -214,7 +210,7 @@ function RecordDetailView({
 }
 
 function CategoryDetailView({
-  categoryId,
+  category,
   searchQuery,
   sortMode,
   onBack,
@@ -222,7 +218,7 @@ function CategoryDetailView({
   onSort,
   sortLabel,
 }: {
-  categoryId: string;
+  category: VaultCategory;
   searchQuery: string;
   sortMode: "date" | "title" | "status";
   onBack: () => void;
@@ -230,9 +226,6 @@ function CategoryDetailView({
   onSort: () => void;
   sortLabel: string;
 }) {
-  const category = getCategoryById(categoryId);
-  if (!category) return null;
-
   const filtered = category.records
     .filter((r) => {
       if (!searchQuery.trim()) return true;
@@ -302,6 +295,7 @@ function CategoryDetailView({
 
 export default function VaultScreen() {
   const router = useRouter();
+  const { data: categories, isLoading, isError, refetch } = useVaultCategories();
   const [view, setView] = useState<ViewMode>("categories");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -311,13 +305,15 @@ export default function VaultScreen() {
   const [banner, setBanner] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<"date" | "title" | "status">("date");
 
+  const cats = categories ?? [];
+
   const sortLabel =
     sortMode === "date" ? "Date" : sortMode === "title" ? "Title" : "Status";
 
   const filteredCategories = useMemo(() => {
-    if (!searchQuery.trim() || view !== "categories") return VAULT_CATEGORIES;
+    if (!searchQuery.trim() || view !== "categories") return cats;
     const q = searchQuery.toLowerCase();
-    return VAULT_CATEGORIES.filter(
+    return cats.filter(
       (cat) =>
         cat.label.toLowerCase().includes(q) ||
         cat.records.some(
@@ -326,7 +322,17 @@ export default function VaultScreen() {
             r.subtitle.toLowerCase().includes(q),
         ),
     );
-  }, [searchQuery, view]);
+  }, [cats, searchQuery, view]);
+
+  const selectedCategory = cats.find((c) => c.id === selectedCategoryId) ?? null;
+  const recordCtx = (() => {
+    if (!selectedRecordId) return null;
+    for (const cat of cats) {
+      const record = cat.records.find((r) => r.id === selectedRecordId);
+      if (record) return { record, category: cat };
+    }
+    return null;
+  })();
 
   const animate = () =>
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -373,7 +379,7 @@ export default function VaultScreen() {
     showBanner(`Sorted by ${next === "date" ? "Date" : next === "title" ? "Title" : "Status"}`);
   };
 
-  const recordCtx = selectedRecordId ? getRecordById(selectedRecordId) : null;
+  const totalRecords = cats.reduce((s, c) => s + c.records.length, 0);
 
   return (
     <ScreenShell>
@@ -388,9 +394,9 @@ export default function VaultScreen() {
           onBack={goBack}
           onAction={showBanner}
         />
-      ) : view === "category" && selectedCategoryId ? (
+      ) : view === "category" && selectedCategory ? (
         <CategoryDetailView
-          categoryId={selectedCategoryId}
+          category={selectedCategory}
           searchQuery={searchQuery}
           sortMode={sortMode}
           onBack={goBack}
@@ -494,13 +500,13 @@ export default function VaultScreen() {
             <View className="flex-1 rounded-2xl border border-hairline bg-surface px-4 py-3">
               <Text className="text-xs text-text-muted">Total Records</Text>
               <Text className="mt-0.5 text-lg font-bold text-text-primary">
-                {VAULT_CATEGORIES.reduce((s, c) => s + c.records.length, 0)}
+                {totalRecords}
               </Text>
             </View>
             <View className="flex-1 rounded-2xl border border-hairline bg-surface px-4 py-3">
               <Text className="text-xs text-text-muted">Categories</Text>
               <Text className="mt-0.5 text-lg font-bold text-text-primary">
-                {VAULT_CATEGORIES.length}
+                {cats.length}
               </Text>
             </View>
             <View className="flex-1 rounded-2xl border border-hairline bg-surface px-4 py-3">
@@ -528,17 +534,29 @@ export default function VaultScreen() {
             </TouchableOpacity>
           </View>
 
-          <View className="mt-6 gap-3">
-            {filteredCategories.map((category) => (
-              <CategoryRow
-                key={category.id}
-                icon={category.icon}
-                label={category.label}
-                count={category.records.length}
-                onPress={() => openCategory(category.id)}
-              />
-            ))}
-          </View>
+          {isLoading ? (
+            <LoadingState label="Decrypting vault…" />
+          ) : isError ? (
+            <View className="mt-6">
+              <ErrorState onRetry={() => refetch()} />
+            </View>
+          ) : cats.length === 0 ? (
+            <View className="mt-6">
+              <EmptyState message="Your vault is empty. Upload a document to begin." />
+            </View>
+          ) : (
+            <View className="mt-6 gap-3">
+              {filteredCategories.map((category) => (
+                <CategoryRow
+                  key={category.id}
+                  icon={category.icon}
+                  label={category.label}
+                  count={category.records.length}
+                  onPress={() => openCategory(category.id)}
+                />
+              ))}
+            </View>
+          )}
         </>
       )}
     </ScreenShell>

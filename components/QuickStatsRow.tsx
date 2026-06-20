@@ -21,12 +21,20 @@ export function QuickStat({ icon, value, label }: QuickStatProps) {
   );
 }
 
-export function QuickStatsRow() {
+export function QuickStatsRow({
+  records = "—",
+  permissions = "—",
+  security = "—",
+}: {
+  records?: string;
+  permissions?: string;
+  security?: string;
+}) {
   return (
     <View className="flex-row gap-2.5">
-      <QuickStat icon="folder-outline" value="247" label="Records" />
-      <QuickStat icon="key-outline" value="3" label="Active Permissions" />
-      <QuickStat icon="shield-checkmark-outline" value="98%" label="Security Score" />
+      <QuickStat icon="folder-outline" value={records} label="Records" />
+      <QuickStat icon="key-outline" value={permissions} label="Active Permissions" />
+      <QuickStat icon="shield-checkmark-outline" value={security} label="Security Score" />
     </View>
   );
 }

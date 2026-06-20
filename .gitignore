@@ -27,7 +27,9 @@ yarn-error.*
 .DS_Store
 
 # Env
+.env
 .env*.local
+!.env.example
 
 # Typescript
 *.tsbuildinfo

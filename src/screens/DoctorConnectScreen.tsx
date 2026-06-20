@@ -12,15 +12,17 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AiChatPanel } from "@/components/AiChatPanel";
+import { EmptyState, ErrorState, LoadingState } from "@/components/QueryStates";
 import { SectionHeader } from "@/components/SectionHeader";
-import {
-  APPOINTMENTS,
-  DOCTORS,
-  TIME_SLOTS,
-  type Appointment,
-  type Doctor,
-} from "@/constants/doctorData";
+import { TIME_SLOTS } from "@/constants/doctorData";
 import { colors } from "@/constants/theme";
+import {
+  useAppointments,
+  useBookAppointment,
+  useDoctors,
+  useSetAppointmentStatus,
+} from "@/hooks/useHealthData";
+import type { Appointment, Doctor } from "@/lib/models";
 
 if (
   Platform.OS === "android" &&
@@ -297,9 +299,16 @@ export default function DoctorConnectScreen() {
   const [tab, setTab] = useState<Tab>("doctors");
   const [view, setView] = useState<ViewMode>("main");
   const [bookingDoctor, setBookingDoctor] = useState<Doctor | null>(null);
-  const [appointments, setAppointments] = useState(APPOINTMENTS);
   const [banner, setBanner] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
+
+  const doctorsQuery = useDoctors();
+  const appointmentsQuery = useAppointments();
+  const book = useBookAppointment();
+  const setStatus = useSetAppointmentStatus();
+
+  const doctors = doctorsQuery.data ?? [];
+  const appointments = appointmentsQuery.data ?? [];
 
   const animate = () =>
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -314,24 +323,28 @@ export default function DoctorConnectScreen() {
 
   const confirmBooking = (slot: string, type: "In-person" | "Video") => {
     if (!bookingDoctor) return;
-    const newApt: Appointment = {
-      id: `apt-${Date.now()}`,
-      doctorId: bookingDoctor.id,
-      doctorName: bookingDoctor.name,
-      specialty: bookingDoctor.specialty,
-      hospital: bookingDoctor.hospital,
-      date: "Jun 28, 2026",
-      time: slot,
-      type,
-      status: "upcoming",
-      notes: "Booked via Doctor Connect",
-    };
-    setAppointments((prev) => [newApt, ...prev]);
-    animate();
-    setView("main");
-    setBookingDoctor(null);
-    setTab("appointments");
-    showBanner(`Appointment booked with ${bookingDoctor.name} at ${slot}`);
+    const doctor = bookingDoctor;
+    book.mutate(
+      {
+        doctorId: doctor.id,
+        doctorName: doctor.name,
+        specialty: doctor.specialty,
+        hospital: doctor.hospital,
+        date: "Jun 28, 2026",
+        time: slot,
+        type,
+      },
+      {
+        onSuccess: () => {
+          animate();
+          setView("main");
+          setBookingDoctor(null);
+          setTab("appointments");
+          showBanner(`Appointment booked with ${doctor.name} at ${slot}`);
+        },
+        onError: () => showBanner("Could not book appointment. Try again."),
+      },
+    );
   };
 
   const upcoming = appointments.filter((a) => a.status === "upcoming");
@@ -427,23 +440,31 @@ export default function DoctorConnectScreen() {
 
           <SectionHeader
             title="Your Doctors"
-            subtitle={`${DOCTORS.length} providers in your network`}
+            subtitle={`${doctors.length} providers in your network`}
           />
-          <View className="gap-3">
-            {DOCTORS.map((doc) => (
-              <DoctorCard
-                key={doc.id}
-                doctor={doc}
-                onBook={() => startBooking(doc)}
-                onMessage={() =>
-                  showBanner(`Secure message sent to ${doc.name}`)
-                }
-                onCall={() =>
-                  showBanner(`Connecting call to ${doc.phone}…`)
-                }
-              />
-            ))}
-          </View>
+          {doctorsQuery.isLoading ? (
+            <LoadingState label="Loading your care team…" />
+          ) : doctorsQuery.isError ? (
+            <ErrorState onRetry={() => doctorsQuery.refetch()} />
+          ) : doctors.length === 0 ? (
+            <EmptyState message="No doctors in your network yet." />
+          ) : (
+            <View className="gap-3">
+              {doctors.map((doc) => (
+                <DoctorCard
+                  key={doc.id}
+                  doctor={doc}
+                  onBook={() => startBooking(doc)}
+                  onMessage={() =>
+                    showBanner(`Secure message sent to ${doc.name}`)
+                  }
+                  onCall={() =>
+                    showBanner(`Connecting call to ${doc.phone}…`)
+                  }
+                />
+              ))}
+            </View>
+          )}
         </View>
       ) : null}
 
@@ -460,15 +481,11 @@ export default function DoctorConnectScreen() {
                   key={apt.id}
                   apt={apt}
                   onCancel={() => {
-                    setAppointments((prev) =>
-                      prev.map((a) =>
-                        a.id === apt.id ? { ...a, status: "cancelled" as const } : a,
-                      ),
-                    );
+                    setStatus.mutate({ id: apt.id, status: "cancelled" });
                     showBanner(`Cancelled appointment with ${apt.doctorName}`);
                   }}
                   onReschedule={() => {
-                    const doc = DOCTORS.find((d) => d.id === apt.doctorId);
+                    const doc = doctors.find((d) => d.id === apt.doctorId);
                     if (doc) startBooking(doc);
                   }}
                 />

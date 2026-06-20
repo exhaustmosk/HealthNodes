@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { colors } from "@/constants/theme";
+import { useAddGraphLeaf } from "@/hooks/useHealthData";
 
 type UploadVaultScreenProps = {
   onBack?: () => void;
@@ -25,6 +26,7 @@ export default function UploadVaultScreen({ onBack }: UploadVaultScreenProps) {
   const [isComplete, setIsComplete] = useState(false);
   const [statusText, setStatusText] = useState("");
   const progress = useRef(new Animated.Value(0)).current;
+  const addLeaf = useAddGraphLeaf();
 
   const startUpload = () => {
     setIsUploading(true);
@@ -41,6 +43,10 @@ export default function UploadVaultScreen({ onBack }: UploadVaultScreenProps) {
         setIsUploading(false);
         setIsComplete(true);
         setStatusText("");
+        // Persist the extracted entities into the Health Brain graph.
+        EXTRACTED_NODES.forEach((node) =>
+          addLeaf.mutate({ label: node.label, nodeType: node.type }),
+        );
       }
     });
   };

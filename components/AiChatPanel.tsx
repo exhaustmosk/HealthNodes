@@ -12,6 +12,7 @@ import {
 
 import { colors } from "@/constants/theme";
 import { AI_SUGGESTIONS } from "@/constants/doctorData";
+import { useProfile } from "@/hooks/useHealthData";
 
 type ChatMessage = {
   id: string;
@@ -19,11 +20,13 @@ type ChatMessage = {
   text: string;
 };
 
-const WELCOME: ChatMessage = {
-  id: "welcome",
-  role: "assistant",
-  text: "Hi Rahul! I'm your HealthNode AI assistant. I can help with appointments, medications, and vault questions — all processed privately on your device.",
-};
+function buildWelcome(name: string): ChatMessage {
+  return {
+    id: "welcome",
+    role: "assistant",
+    text: `Hi ${name}! I'm your HealthNode AI assistant. I can help with appointments, medications, and vault questions — all processed privately on your device.`,
+  };
+}
 
 function getAiReply(input: string): string {
   const q = input.toLowerCase();
@@ -48,7 +51,11 @@ type AiChatPanelProps = {
 };
 
 export function AiChatPanel({ onClose, embedded = false }: AiChatPanelProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
+  const { data: profile } = useProfile();
+  const firstName = profile?.fullName?.split(" ")[0] ?? "there";
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    buildWelcome(firstName),
+  ]);
   const [input, setInput] = useState("");
   const scrollRef = useRef<ScrollView>(null);
 
