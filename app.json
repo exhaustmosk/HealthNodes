@@ -1,0 +1,50 @@
+{
+  "expo": {
+    "name": "HealthNode",
+    "slug": "healthnode",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "healthnode",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "backgroundColor": "#F4F6F8",
+    "icon": "./assets/Logo.png",
+    "splash": {
+      "image": "./assets/Logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F4F6F8"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/Logo.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#F4F6F8",
+          "imageWidth": 180
+        }
+      ],
+      [
+        "expo-system-ui",
+        {
+          "backgroundColor": "#F4F6F8"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "tsconfigPaths": true
+    }
+  }
+}
