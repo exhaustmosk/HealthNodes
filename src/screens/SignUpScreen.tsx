@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -15,11 +15,23 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "@/context/AuthContext";
 import { colors } from "@/constants/theme";
 
-const SEED_PHRASE = [
-  "anchor", "blue", "cipher", "delta",
-  "ember", "flux", "guard", "helix",
-  "index", "jade", "kinetic", "lumen",
-] as const;
+const RECOVERY_WORDS = [
+  "anchor", "blue", "cipher", "delta", "ember", "flux", "guard", "helix",
+  "index", "jade", "kinetic", "lumen", "matrix", "nova", "orbit", "pulse",
+  "quartz", "raven", "summit", "talon", "umbra", "vertex", "willow", "zephyr",
+  "amber", "basalt", "comet", "drift", "echo", "falcon", "grove", "harbor",
+];
+
+/** Generate a fresh 12-word recovery phrase for this signup ceremony. */
+function generateRecoveryPhrase(): string[] {
+  const pool = [...RECOVERY_WORDS];
+  const phrase: string[] = [];
+  for (let i = 0; i < 12 && pool.length > 0; i++) {
+    const idx = Math.floor(Math.random() * pool.length);
+    phrase.push(pool.splice(idx, 1)[0]);
+  }
+  return phrase;
+}
 
 type SignUpScreenProps = {
   onNavigateLogin: () => void;
@@ -36,6 +48,7 @@ export default function SignUpScreen({ onNavigateLogin }: SignUpScreenProps) {
   const [keysGenerated, setKeysGenerated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const seedPhrase = useMemo(() => generateRecoveryPhrase(), []);
 
   const goToStep2 = () => {
     if (!fullName.trim() || !healthHandle.trim()) {
@@ -249,7 +262,7 @@ export default function SignUpScreen({ onNavigateLogin }: SignUpScreenProps) {
 
               {/* 3×4 seed grid */}
               <View className="flex-row flex-wrap gap-2">
-                {SEED_PHRASE.map((word, index) => (
+                {seedPhrase.map((word, index) => (
                   <View
                     key={word}
                     className="w-[30%] flex-grow rounded-xl border border-gray-200 bg-gray-50 px-3 py-3"

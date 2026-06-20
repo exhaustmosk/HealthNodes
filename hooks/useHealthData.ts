@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   useMutation,
   useQuery,
@@ -6,6 +7,7 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import type { AppointmentStatus, RequestStatus } from "@/lib/database.types";
+import { augmentGraph } from "@/lib/graphAugment";
 import type { AccessRequest } from "@/lib/models";
 import {
   fetchActivity,
@@ -18,14 +20,24 @@ import {
   type BookAppointmentInput,
 } from "@/services/appointments";
 import {
+  addSecurityLog,
   fetchActiveConsents,
   fetchSecurityLogs,
   revokeConsent,
 } from "@/services/consent";
 import { fetchDoctors } from "@/services/doctors";
 import { addGraphLeaf, fetchGraph } from "@/services/graph";
-import { ensureSeeded, fetchProfile } from "@/services/profile";
-import { decideRequest, fetchPendingRequests } from "@/services/requests";
+import {
+  ensureSeeded,
+  fetchProfile,
+  updatePreferences,
+  updateProfile,
+} from "@/services/profile";
+import {
+  decideRequest,
+  fetchPendingRequests,
+  generateAccessRequest,
+} from "@/services/requests";
 import {
   createVaultRecord,
   fetchVaultCategories,
@@ -46,21 +58,13 @@ export const qk = {
   graph: (u?: string) => ["graph", u] as const,
 };
 
-/** Shared gate: only run queries once Supabase is configured and authed. */
-function useScope() {
-  const { user, isConfigured } = useAuth();
-  return { uid: user?.id, enabled: Boolean(isConfigured && user?.id) };
-}
-
-export function useProfile() {
-  const { uid, enabled } = useScope();
-  return useQuery({ queryKey: qk.profile(uid), queryFn: fetchProfile, enabled });
-}
-
-/** Fire-and-forget seeding so a fresh account immediately has demo content. */
+/** Fire-and-forget seeding so a fresh account immediately has vault structure. */
 export function useEnsureSeeded() {
-  const { uid, enabled } = useScope();
+  const { user, isConfigured } = useAuth();
+  const uid = user?.id;
+  const enabled = Boolean(isConfigured && uid);
   const qc = useQueryClient();
+
   return useQuery({
     queryKey: ["seed", uid],
     queryFn: async () => {
@@ -74,13 +78,67 @@ export function useEnsureSeeded() {
   });
 }
 
-export function useVaultCategories() {
+/** Shared gate: only run data queries once Supabase is configured, authed, and seeded. */
+function useScope() {
+  const { user, isConfigured } = useAuth();
+  const uid = user?.id;
+  const authed = Boolean(isConfigured && uid);
+  const seed = useEnsureSeeded();
+  const ready = authed && seed.isSuccess;
+
+  return {
+    uid,
+    enabled: ready,
+    seedLoading: authed && seed.isLoading,
+    seedError: seed.error,
+    retrySeed: seed.refetch,
+  };
+}
+
+export function useProfile() {
   const { uid, enabled } = useScope();
-  return useQuery({
+  return useQuery({ queryKey: qk.profile(uid), queryFn: fetchProfile, enabled });
+}
+
+export function useUpdateProfile() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: updateProfile,
+    onSuccess: (profile) => {
+      qc.setQueryData(qk.profile(uid), profile);
+      qc.invalidateQueries({ queryKey: qk.graph(uid) });
+    },
+  });
+}
+
+export function useUpdatePreferences() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: updatePreferences,
+    onSuccess: (profile) => qc.setQueryData(qk.profile(uid), profile),
+  });
+}
+
+export function useAddSecurityLog() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ message, icon }: { message: string; icon?: string }) =>
+      addSecurityLog(message, icon),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.securityLogs(uid) }),
+  });
+}
+
+export function useVaultCategories() {
+  const { uid, enabled, seedLoading, seedError } = useScope();
+  const query = useQuery({
     queryKey: qk.vault(uid),
     queryFn: fetchVaultCategories,
     enabled,
   });
+  return { ...query, seedLoading, seedError };
 }
 
 export function useCreateRecord() {
@@ -156,6 +214,15 @@ export function useDecideRequest() {
   });
 }
 
+export function useGenerateRequest() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => generateAccessRequest(uid!),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.requests(uid) }),
+  });
+}
+
 export function useActiveConsents() {
   const { uid, enabled } = useScope();
   return useQuery({
@@ -203,6 +270,53 @@ export function useSnapshotStats() {
 export function useGraph() {
   const { uid, enabled } = useScope();
   return useQuery({ queryKey: qk.graph(uid), queryFn: fetchGraph, enabled });
+}
+
+/**
+ * The full Health Brain graph: the stored skeleton + medication/provider leaves,
+ * augmented live with doctors, appointments, access requests, consents, and
+ * vault records so every part of the app is reflected in one knowledge web.
+ */
+export function useBrainGraph() {
+  const graph = useGraph();
+  const doctors = useDoctors();
+  const appointments = useAppointments();
+  const requests = usePendingRequests();
+  const consents = useActiveConsents();
+  const categories = useVaultCategories();
+
+  const data = useMemo(() => {
+    if (!graph.data) return undefined;
+    return augmentGraph(graph.data, {
+      doctors: doctors.data ?? [],
+      appointments: appointments.data ?? [],
+      requests: requests.data ?? [],
+      consents: consents.data ?? [],
+      categories: categories.data ?? [],
+    });
+  }, [
+    graph.data,
+    doctors.data,
+    appointments.data,
+    requests.data,
+    consents.data,
+    categories.data,
+  ]);
+
+  return {
+    data,
+    isLoading: graph.isLoading,
+    isError: graph.isError,
+    error: graph.error,
+    refetch: () => {
+      graph.refetch();
+      doctors.refetch();
+      appointments.refetch();
+      requests.refetch();
+      consents.refetch();
+      categories.refetch();
+    },
+  };
 }
 
 export function useAddGraphLeaf() {

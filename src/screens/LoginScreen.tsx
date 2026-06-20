@@ -14,13 +14,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/context/AuthContext";
 import { colors } from "@/constants/theme";
+import { getSupabaseConfigError } from "@/lib/supabase";
 
 type LoginScreenProps = {
   onNavigateSignUp: () => void;
 };
 
 export default function LoginScreen({ onNavigateSignUp }: LoginScreenProps) {
-  const { signIn, isConfigured } = useAuth();
+  const { signIn } = useAuth();
+  const configError = getSupabaseConfigError();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -72,14 +74,9 @@ export default function LoginScreen({ onNavigateSignUp }: LoginScreenProps) {
             Sovereign Health Vault
           </Text>
 
-          {!isConfigured ? (
+          {configError ? (
             <View className="mt-6 rounded-2xl border border-amber-300 bg-amber-50 p-4">
-              <Text className="text-xs leading-5 text-amber-800">
-                Supabase isn&apos;t configured yet. Copy{" "}
-                <Text className="font-bold">.env.example</Text> to{" "}
-                <Text className="font-bold">.env</Text>, add your project URL and
-                anon key, then restart Expo.
-              </Text>
+              <Text className="text-xs leading-5 text-amber-800">{configError}</Text>
             </View>
           ) : null}
 

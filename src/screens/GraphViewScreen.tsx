@@ -11,14 +11,14 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { ErrorState } from "@/components/QueryStates";
 import { colors } from "@/constants/theme";
-import { useGraph } from "@/hooks/useHealthData";
+import { useBrainGraph } from "@/hooks/useHealthData";
 import type { GraphPayload, NodeGroup } from "@/lib/database.types";
 
-// ─── 5-Tier network matrix ───────────────────────────────────────────────────
+// ─── Network matrix (infinite depth) ─────────────────────────────────────────
 
 type LayoutMode = "force" | "radial" | "tree";
 
-/** Monochromatic blue hierarchy + single red alert accent. */
+/** Legend swatches — depth-gradient blues + red alert accent. */
 const GROUP_COLORS: Record<NodeGroup, string> = {
   Root: "#1E3A8A",
   Hub: "#2563EB",
@@ -27,34 +27,19 @@ const GROUP_COLORS: Record<NodeGroup, string> = {
   Alert: "#EF4444",
 };
 
-const GROUP_RADIUS: Record<NodeGroup, number> = {
-  Root: 13,
-  Hub: 9,
-  SubHub: 7,
-  LeafData: 6,
-  Alert: 6,
-};
-
-/** Zoom level at which a node's label becomes visible (bigger tiers reveal earlier). */
-const GROUP_MIN_ZOOM: Record<NodeGroup, number> = {
-  Root: 0,
-  Hub: 0.55,
-  SubHub: 1.0,
-  LeafData: 1.7,
-  Alert: 1.4,
-};
-
 const TIER_LABELS: Record<NodeGroup, string> = {
-  Root: "Tier 0 · Root (Patient)",
-  Hub: "Tier 1 · Hub",
-  SubHub: "Tier 2 · Sub-Hub",
-  LeafData: "Tier 3 · Data Entity",
-  Alert: "Tier 3 · Alert",
+  Root: "Root · Patient core",
+  Hub: "Hub · Branch system",
+  SubHub: "Sub-Hub · Cluster",
+  LeafData: "Data entity",
+  Alert: "Alert · Risk flag",
 };
 
 // ─── WebView HTML bundle ─────────────────────────────────────────────────────
 
 function buildGraphHtml(payload: GraphPayload): string {
+  // Inject ONLY raw graph data — all depth/styling/physics is computed live in
+  // the WebView so the engine has no hardcoded tier ceiling.
   const dataJson = JSON.stringify({
     nodes: payload.nodes.map((n) => ({
       id: n.id,
@@ -62,11 +47,8 @@ function buildGraphHtml(payload: GraphPayload): string {
       group: n.group,
       level: n.level,
       isAlert: n.isAlert,
-      color: GROUP_COLORS[n.group],
-      radius: GROUP_RADIUS[n.group],
-      minZoom: GROUP_MIN_ZOOM[n.group],
-      fx: n.group === "Root" ? 0 : undefined,
-      fy: n.group === "Root" ? 0 : undefined,
+      parentId: n.parentId,
+      nodeType: n.nodeType,
     })),
     links: payload.links.map((l) => ({
       source: l.source,
@@ -85,18 +67,112 @@ function buildGraphHtml(payload: GraphPayload): string {
       html, body { margin: 0; padding: 0; height: 100%; background: #FFFFFF; overflow: hidden; }
       #graph { width: 100vw; height: 100vh; }
     </style>
+    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
     <script src="https://unpkg.com/force-graph"></script>
   </head>
   <body>
     <div id="graph"></div>
     <script>
+      function rnPost(p) {
+        if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage(JSON.stringify(p)); }
+      }
+      window.onerror = function (msg, src, line, col) {
+        rnPost({ type: 'log', msg: 'JS error: ' + msg + ' @' + line + ':' + col });
+        return false;
+      };
       (function () {
         var DATA = ${dataJson};
-        var ROOT_ID = null;
-        DATA.nodes.forEach(function (n) { if (n.group === 'Root') ROOT_ID = n.id; });
-        var state = { layout: 'force', spacing: 1 };
+        var d3lib = (window.d3 && window.d3.forceCollide) ? window.d3 : null;
         var Graph = null;
         var rootNode = null;
+        var ROOT_ID = null;
+        var state = { layout: 'force', spacing: 1, focus: null, hl: null };
+
+        // ── Topology indexes ────────────────────────────────────────────────
+        var nodeById = {};
+        var childrenByParent = {};
+        var neighbors = {};
+        DATA.nodes.forEach(function (n) { nodeById[n.id] = n; });
+        DATA.nodes.forEach(function (n) {
+          if (n.group === 'Root') ROOT_ID = n.id;
+          if (n.parentId != null && nodeById[n.parentId]) {
+            (childrenByParent[n.parentId] = childrenByParent[n.parentId] || []).push(n);
+          }
+        });
+        if (ROOT_ID === null && DATA.nodes.length) ROOT_ID = DATA.nodes[0].id;
+
+        function lid(x) { return (x && x.id != null) ? x.id : x; }
+        DATA.links.forEach(function (l) {
+          var s = lid(l.source), t = lid(l.target);
+          (neighbors[s] = neighbors[s] || {})[t] = true;
+          (neighbors[t] = neighbors[t] || {})[s] = true;
+        });
+
+        // ── Dynamic BFS depth (no tier ceiling) ─────────────────────────────
+        var maxDepth = 0;
+        (function computeDepth() {
+          DATA.nodes.forEach(function (n) { n._depth = null; n._reached = false; });
+          var root = nodeById[ROOT_ID];
+          if (root) {
+            root._depth = 0; root._reached = true;
+            var q = [root];
+            while (q.length) {
+              var cur = q.shift();
+              var kids = childrenByParent[cur.id] || [];
+              for (var i = 0; i < kids.length; i++) {
+                var k = kids[i];
+                if (k._depth === null) { k._depth = cur._depth + 1; k._reached = true; q.push(k); }
+              }
+            }
+          }
+          DATA.nodes.forEach(function (n) {
+            if (n._depth === null) n._depth = (typeof n.level === 'number' ? n.level : 1);
+            if (n._depth > maxDepth) maxDepth = n._depth;
+          });
+        })();
+
+        // Branch = the Tier-1 ancestor each node hangs off (its "solar system").
+        function branchOf(n) {
+          var cur = n, guard = 0;
+          while (cur && cur.parentId != null && cur._depth > 1 && guard < 100000) {
+            cur = nodeById[cur.parentId]; guard++;
+          }
+          return cur ? cur.id : n.id;
+        }
+        var branchAngle = {};
+        (function assignBranches() {
+          var hubs = childrenByParent[ROOT_ID] || [];
+          for (var i = 0; i < hubs.length; i++) {
+            branchAngle[hubs[i].id] = (2 * Math.PI * i) / Math.max(1, hubs.length) - Math.PI / 2;
+          }
+          DATA.nodes.forEach(function (n) { n._branch = branchOf(n); });
+        })();
+
+        // ── Depth-driven styling (infinite) ─────────────────────────────────
+        var BLUE = ['#1E3A8A','#1D4ED8','#2563EB','#3B82F6','#38BDF8','#60A5FA','#7DD3FC','#93C5FD','#BFDBFE'];
+        function colorOf(n) {
+          if (n.isAlert) return '#EF4444';
+          if (n._depth === 0) return '#1E3A8A';
+          var i = n._depth; if (i >= BLUE.length) i = BLUE.length - 1;
+          return BLUE[i];
+        }
+        function radiusOf(n) {
+          if (n._depth === 0) return 15;
+          if (n.isAlert) return 7.5;
+          if (n._depth === 1) return 10.5;
+          if (n._depth === 2) return 8;
+          var r = 7 - (n._depth - 3) * 0.55;
+          return r < 4.5 ? 4.5 : r;
+        }
+        function minZoomOf(n) {
+          if (n._depth === 0) return 0;
+          if (n.isAlert) return 1.15;
+          if (n._depth === 1) return 0.45;
+          if (n._depth === 2) return 0.9;
+          if (n._depth === 3) return 1.45;
+          return 1.9;
+        }
+        DATA.nodes.forEach(function (n) { n._color = colorOf(n); n._r = radiusOf(n); n._mz = minZoomOf(n); });
 
         function post(payload) {
           if (window.ReactNativeWebView) {
@@ -104,137 +180,263 @@ function buildGraphHtml(payload: GraphPayload): string {
           }
         }
 
-        function byLevel() {
-          var groups = {};
-          DATA.nodes.forEach(function (n) {
-            if (n.id === ROOT_ID) return;
-            var k = n.level;
-            if (!groups[k]) groups[k] = [];
-            groups[k].push(n);
-          });
-          return groups;
-        }
-
         function clearPins() {
           DATA.nodes.forEach(function (n) {
             if (n.id !== ROOT_ID) { n.fx = undefined; n.fy = undefined; }
           });
         }
-
         function enforceRoot() {
           if (!rootNode) return;
-          rootNode.fx = 0; rootNode.fy = 0;
-          rootNode.x = 0; rootNode.y = 0;
+          rootNode.fx = 0; rootNode.fy = 0; rootNode.x = 0; rootNode.y = 0;
           rootNode.vx = 0; rootNode.vy = 0;
         }
 
-        function applyLayout() {
-          var s = state.spacing;
-
-          if (state.layout === 'force') {
-            clearPins();
-            Graph.d3Force('charge').strength(-170 * s);
-            Graph.d3Force('link')
-              .distance(function (link) {
-                var lvl = (link.source && link.source.level) || 0;
-                return (lvl === 0 ? 85 : 48) * s;
-              })
-              .strength(0.75);
-            Graph.d3ReheatSimulation();
-          } else if (state.layout === 'radial') {
-            var rings = { 1: 90, 2: 165, 3: 240 };
-            var groups = byLevel();
-            Object.keys(groups).forEach(function (lvl) {
-              var arr = groups[lvl];
-              var R = (rings[lvl] || 240) * s;
-              for (var i = 0; i < arr.length; i++) {
-                var ang = (2 * Math.PI * i) / arr.length - Math.PI / 2;
-                arr[i].fx = R * Math.cos(ang);
-                arr[i].fy = R * Math.sin(ang);
-                arr[i].x = arr[i].fx; arr[i].y = arr[i].fy;
-              }
-            });
-          } else if (state.layout === 'tree') {
-            var gapY = 95 * s;
-            var gapX = 78 * s;
-            var groups2 = byLevel();
-            Object.keys(groups2).forEach(function (lvl) {
-              var arr = groups2[lvl];
-              var y = parseInt(lvl, 10) * gapY;
-              var startX = -((arr.length - 1) / 2) * gapX;
-              for (var i = 0; i < arr.length; i++) {
-                arr[i].fx = startX + i * gapX;
-                arr[i].fy = y;
-                arr[i].x = arr[i].fx; arr[i].y = arr[i].fy;
-              }
-            });
+        // ── Focus / branch highlighting ─────────────────────────────────────
+        function computeHighlight(id) {
+          var set = {}; set[id] = true;
+          (function rec(pid) {
+            var kids = childrenByParent[pid] || [];
+            for (var i = 0; i < kids.length; i++) {
+              if (!set[kids[i].id]) { set[kids[i].id] = true; rec(kids[i].id); }
+            }
+          })(id);
+          var nb = neighbors[id] || {};
+          Object.keys(nb).forEach(function (k) { set[k] = true; });
+          var cur = nodeById[id], guard = 0;
+          while (cur && cur.parentId != null && guard < 100000) { set[cur.parentId] = true; cur = nodeById[cur.parentId]; guard++; }
+          return set;
+        }
+        function setFocus(id) {
+          state.focus = id;
+          state.hl = computeHighlight(id);
+          var n = nodeById[id];
+          if (n && n.x != null) {
+            Graph.centerAt(n.x, n.y, 700);
+            var z = Graph.zoom();
+            Graph.zoom(Math.max(2.4, z), 700);
           }
+        }
+        function clearFocus() {
+          state.focus = null; state.hl = null;
+          setTimeout(function () { Graph.zoomToFit(600, 50); }, 30);
+        }
 
+        // ── d3-force configuration (force layout) ───────────────────────────
+        function clusterForce() {
+          var strength = 0.06;
+          function force(alpha) {
+            var s = state.spacing;
+            for (var i = 0; i < DATA.nodes.length; i++) {
+              var n = DATA.nodes[i];
+              if (n._depth === 0 || n.fx != null) continue;
+              var ang = branchAngle[n._branch];
+              if (ang == null) continue;
+              var R = (70 + n._depth * 60) * s;
+              n.vx += (R * Math.cos(ang) - n.x) * strength * alpha;
+              n.vy += (R * Math.sin(ang) - n.y) * strength * alpha;
+            }
+          }
+          force.initialize = function () {};
+          return force;
+        }
+        function configForce() {
+          var s = state.spacing;
+          try {
+            Graph.d3Force('charge')
+              .strength(function (n) { return (n._depth <= 1 ? -180 : -55) * s; })
+              .distanceMax(320 * s);
+            Graph.d3Force('link')
+              .distance(function (l) {
+                var d = Math.max((l.source && l.source._depth) || 0, (l.target && l.target._depth) || 0);
+                if (l.isCrossLink) return 165 * s;
+                if (d <= 1) return 105 * s;
+                var dd = d > 6 ? 6 : d;
+                return Math.max(22, 72 - dd * 8) * s;
+              })
+              .strength(function (l) { return l.isCrossLink ? 0.04 : 0.82; });
+          } catch (e) { rnPost({ type: 'log', msg: 'force base: ' + e }); }
+          if (d3lib) {
+            try { Graph.d3Force('collide', d3lib.forceCollide(function (n) { return n._r + 5; }).iterations(2).strength(0.9)); } catch (e) {}
+            try {
+              Graph.d3Force('radial', d3lib.forceRadial(function (n) { return n._depth === 0 ? 0 : (70 + n._depth * 60) * s; }, 0, 0)
+                .strength(function (n) { return n._depth === 0 ? 0 : 0.16; }));
+            } catch (e) {}
+            try { Graph.d3Force('x', d3lib.forceX(0).strength(0.02)); } catch (e) {}
+            try { Graph.d3Force('y', d3lib.forceY(0).strength(0.02)); } catch (e) {}
+            try { Graph.d3Force('cluster', clusterForce()); } catch (e) {}
+          }
+        }
+        function softenForces() {
+          // Nodes are pinned in radial/tree, so neutralize dynamic forces.
+          try { Graph.d3Force('charge').strength(0); } catch (e) {}
+          try { Graph.d3Force('link').strength(0); } catch (e) {}
+          if (d3lib) {
+            try { Graph.d3Force('radial', null); } catch (e) {}
+            try { Graph.d3Force('cluster', null); } catch (e) {}
+            try { Graph.d3Force('x', null); } catch (e) {}
+            try { Graph.d3Force('y', null); } catch (e) {}
+          }
+        }
+
+        // ── Pinned layouts (recursive → arbitrary depth & branching) ────────
+        function placeOrphans() {
+          var s = state.spacing;
+          var orph = DATA.nodes.filter(function (n) { return !n._reached && n.id !== ROOT_ID; });
+          var R = (maxDepth + 2) * 95 * s;
+          for (var i = 0; i < orph.length; i++) {
+            var a = (2 * Math.PI * i) / Math.max(1, orph.length);
+            orph[i].fx = R * Math.cos(a); orph[i].fy = R * Math.sin(a);
+            orph[i].x = orph[i].fx; orph[i].y = orph[i].fy;
+          }
+        }
+        function layoutRadial() {
+          var s = state.spacing, ringStep = 95 * s;
+          function assign(node, a0, a1) {
+            var ang = (a0 + a1) / 2, R = node._depth * ringStep;
+            node.fx = R * Math.cos(ang); node.fy = R * Math.sin(ang);
+            node.x = node.fx; node.y = node.fy;
+            var kids = childrenByParent[node.id] || [];
+            if (!kids.length) return;
+            var span = (a1 - a0) / kids.length;
+            for (var i = 0; i < kids.length; i++) assign(kids[i], a0 + i * span, a0 + (i + 1) * span);
+          }
+          var root = nodeById[ROOT_ID];
+          if (root) {
+            root.fx = 0; root.fy = 0; root.x = 0; root.y = 0;
+            var hubs = childrenByParent[root.id] || [];
+            var span = (2 * Math.PI) / Math.max(1, hubs.length);
+            for (var i = 0; i < hubs.length; i++) assign(hubs[i], i * span, (i + 1) * span);
+          }
+          placeOrphans();
+        }
+        function layoutTree() {
+          var s = state.spacing, gapX = 64 * s, gapY = 110 * s, counter = { v: 0 };
+          function place(node) {
+            var kids = childrenByParent[node.id] || [];
+            if (!kids.length) { node.fx = counter.v * gapX; counter.v++; }
+            else {
+              for (var i = 0; i < kids.length; i++) place(kids[i]);
+              node.fx = (kids[0].fx + kids[kids.length - 1].fx) / 2;
+            }
+            node.fy = node._depth * gapY; node.x = node.fx; node.y = node.fy;
+          }
+          var root = nodeById[ROOT_ID];
+          if (root) {
+            place(root);
+            var dx = root.fx;
+            DATA.nodes.forEach(function (n) { if (n.fx != null) { n.fx -= dx; n.x = n.fx; } });
+            root.fx = 0; root.x = 0;
+          }
+          placeOrphans();
+        }
+
+        function applyLayout() {
+          if (state.layout === 'force') {
+            clearPins(); configForce(); Graph.d3ReheatSimulation();
+          } else if (state.layout === 'radial') {
+            layoutRadial(); softenForces(); Graph.d3ReheatSimulation();
+          } else if (state.layout === 'tree') {
+            layoutTree(); softenForces(); Graph.d3ReheatSimulation();
+          }
           enforceRoot();
-          setTimeout(function () { Graph.zoomToFit(450, 45); }, 60);
+          setTimeout(function () { Graph.zoomToFit(500, 50); }, 80);
         }
 
         window.applyControl = function (str) {
           try {
             var m = JSON.parse(str);
-            if (m.type === 'layout') { state.layout = m.value; applyLayout(); }
+            if (m.type === 'layout') { clearFocus(); state.layout = m.value; applyLayout(); }
             else if (m.type === 'spacing') { state.spacing = m.value; applyLayout(); }
             else if (m.type === 'reset') {
-              state.layout = 'force'; state.spacing = 1;
-              clearPins(); applyLayout();
-            } else if (m.type === 'fit') {
-              Graph.zoomToFit(450, 45);
-            }
+              clearFocus(); state.layout = 'force'; state.spacing = 1; clearPins(); applyLayout();
+            } else if (m.type === 'fit') { Graph.zoomToFit(450, 45); }
+            else if (m.type === 'clearFocus') { clearFocus(); }
           } catch (e) {}
           return true;
         };
 
         function start() {
           if (!window.ForceGraph) { setTimeout(start, 60); return; }
-
           var elem = document.getElementById('graph');
+
           Graph = ForceGraph()(elem)
             .backgroundColor('#FFFFFF')
             .nodeId('id')
             .nodeRelSize(1)
             .nodeLabel(function () { return ''; })
-            .linkColor(function (link) {
-              return link.isCrossLink ? '#94A3B8' : '#CBD5E1';
+            // Custom link rendering: solid grey tree links vs glowing animated cross-links.
+            .linkCanvasObjectMode(function () { return 'replace'; })
+            .linkCanvasObject(function (link, ctx, scale) {
+              var s = link.source, t = link.target;
+              if (!s || !t || s.x == null || t.x == null) return;
+              var dim = state.hl && (!state.hl[lid(s)] || !state.hl[lid(t)]);
+              var now = performance.now() / 1000;
+              ctx.save();
+              if (link.isCrossLink) {
+                var a = dim ? 0.05 : (0.45 + 0.35 * Math.sin(now * 3));
+                ctx.strokeStyle = 'rgba(37,99,235,' + a + ')';
+                ctx.lineWidth = dim ? 0.7 : 1.7;
+                ctx.shadowColor = 'rgba(56,189,248,0.9)';
+                ctx.shadowBlur = dim ? 0 : 9;
+                ctx.setLineDash([5, 4]);
+                ctx.lineDashOffset = -(now * 22) % 1000;
+              } else {
+                ctx.strokeStyle = dim ? 'rgba(148,163,184,0.07)' : 'rgba(148,163,184,0.38)';
+                ctx.lineWidth = dim ? 0.5 : 0.95;
+                ctx.setLineDash([]);
+              }
+              ctx.beginPath();
+              ctx.moveTo(s.x, s.y); ctx.lineTo(t.x, t.y); ctx.stroke();
+              ctx.restore();
             })
-            .linkWidth(function (link) {
-              return link.isCrossLink ? 1.2 : 1.4;
+            // Directional particles flow only across semantic cross-silo links.
+            .linkDirectionalParticles(function (l) {
+              if (state.hl && (!state.hl[lid(l.source)] || !state.hl[lid(l.target)])) return 0;
+              return l.isCrossLink ? 3 : 0;
             })
-            .linkLineDash(function (link) {
-              return link.isCrossLink ? [3, 3] : null;
-            })
+            .linkDirectionalParticleWidth(2.2)
+            .linkDirectionalParticleSpeed(0.006)
+            .linkDirectionalParticleColor(function () { return '#38BDF8'; })
             .nodeCanvasObject(function (node, ctx, globalScale) {
-              var r = node.radius || 6;
+              var dim = state.hl && !state.hl[node.id];
+              var now = performance.now() / 1000;
+              var r = node._r;
+              if (node.isAlert) r = r * (1 + 0.22 * Math.sin(now * 4));
+
+              ctx.save();
+              if (dim) ctx.globalAlpha = 0.13;
+
+              if (node._depth === 0) { ctx.shadowColor = '#2563EB'; ctx.shadowBlur = 20; }
+              else if (node.isAlert && !dim) { ctx.shadowColor = '#EF4444'; ctx.shadowBlur = 10 + 9 * (0.5 + 0.5 * Math.sin(now * 4)); }
 
               ctx.beginPath();
               ctx.arc(node.x, node.y, r, 0, 2 * Math.PI, false);
-              ctx.fillStyle = node.color;
+              ctx.fillStyle = node._color;
               ctx.fill();
+              ctx.shadowBlur = 0;
 
-              if (node.level === 0) {
-                ctx.lineWidth = 1.6; ctx.strokeStyle = '#0F172A'; ctx.stroke();
-              } else if (node.isAlert) {
-                ctx.lineWidth = 1.4; ctx.strokeStyle = '#B91C1C'; ctx.stroke();
-              } else if (node.group === 'LeafData') {
-                ctx.lineWidth = 0.8; ctx.strokeStyle = '#93C5FD'; ctx.stroke();
+              if (node._depth === 0) { ctx.lineWidth = 1.8; ctx.strokeStyle = '#0F172A'; ctx.stroke(); }
+              else if (node.isAlert) { ctx.lineWidth = 1.4; ctx.strokeStyle = '#B91C1C'; ctx.stroke(); }
+              else if (node._depth >= 3) { ctx.lineWidth = 0.7; ctx.strokeStyle = '#93C5FD'; ctx.stroke(); }
+
+              var focused = state.focus && state.focus === node.id;
+              if (focused) {
+                ctx.lineWidth = 2.4 / globalScale; ctx.strokeStyle = '#F59E0B';
+                ctx.beginPath(); ctx.arc(node.x, node.y, r + 3.5, 0, 2 * Math.PI, false); ctx.stroke();
               }
 
-              var minZoom = node.minZoom || 0;
-              if (globalScale >= minZoom) {
-                var fontSize = (node.level === 0 ? 14 : 11) / globalScale;
+              if (!dim && globalScale >= node._mz) {
+                var fontSize = (node._depth === 0 ? 14 : 11) / globalScale;
                 ctx.font = '600 ' + fontSize + 'px Sans-Serif';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'top';
                 ctx.fillStyle = node.isAlert ? '#B91C1C' : '#0F172A';
-                ctx.fillText(node.label, node.x, node.y + r + fontSize * 0.35);
+                ctx.fillText(node.label, node.x, node.y + r + fontSize * 0.4);
               }
+              ctx.restore();
             })
             .nodePointerAreaPaint(function (node, color, ctx) {
-              var r = (node.radius || 6) + 3;
+              var r = (node._r || 6) + 4;
               ctx.fillStyle = color;
               ctx.beginPath();
               ctx.arc(node.x, node.y, r, 0, 2 * Math.PI, false);
@@ -243,23 +445,27 @@ function buildGraphHtml(payload: GraphPayload): string {
             .onNodeClick(function (node) {
               post({
                 type: 'select', id: node.id, label: node.label, group: node.group,
-                level: node.level, isAlert: !!node.isAlert
+                level: node.level, isAlert: !!node.isAlert, nodeType: node.nodeType || null
               });
+              var hasKids = !!(childrenByParent[node.id] && childrenByParent[node.id].length);
+              if (hasKids) { setFocus(node.id); }
+              else if (node.x != null) { Graph.centerAt(node.x, node.y, 600); }
             })
             .onNodeDrag(function (node) {
               if (node.id === ROOT_ID) { node.fx = 0; node.fy = 0; }
             })
-            .onBackgroundClick(function () { post({ type: 'deselect' }); });
+            .onBackgroundClick(function () { clearFocus(); post({ type: 'deselect' }); });
 
           Graph.graphData(DATA);
-
           DATA.nodes.forEach(function (n) { if (n.id === ROOT_ID) rootNode = n; });
           enforceRoot();
           Graph.onEngineTick(enforceRoot);
 
-          Graph.d3VelocityDecay(0.4);
-          Graph.d3AlphaDecay(0.018);
-          Graph.cooldownTime(6000);
+          Graph.d3VelocityDecay(0.42);
+          Graph.d3AlphaDecay(maxDepth > 6 ? 0.012 : 0.018);
+          Graph.cooldownTime(maxDepth > 6 ? 9000 : 6500);
+          // Re-fit once the simulation settles so nodes are always framed.
+          Graph.onEngineStop(function () { if (!state.focus) Graph.zoomToFit(500, 60); });
 
           function resize() { Graph.width(window.innerWidth).height(window.innerHeight); }
           window.addEventListener('resize', resize);
@@ -269,7 +475,7 @@ function buildGraphHtml(payload: GraphPayload): string {
           post({ type: 'ready' });
         }
 
-        start();
+        try { start(); } catch (e) { rnPost({ type: 'log', msg: 'start() failed: ' + e }); }
       })();
     </script>
   </body>
@@ -414,6 +620,7 @@ type SelectedNode = {
   group: NodeGroup;
   level: number;
   isAlert: boolean;
+  nodeType?: string | null;
 };
 
 function NodeInfoSheet({
@@ -451,7 +658,9 @@ function NodeInfoSheet({
             <Text
               className={`text-xs font-semibold uppercase tracking-wider ${accentText}`}
             >
-              {TIER_LABELS[node.group]}
+              {node.nodeType && node.nodeType !== "Section"
+                ? node.nodeType
+                : TIER_LABELS[node.group]}
             </Text>
           </View>
           <Text className="mt-2 text-xl font-bold text-text-primary">
@@ -520,7 +729,7 @@ function NodeInfoSheet({
 
 export default function GraphViewScreen() {
   const webRef = useRef<WebView>(null);
-  const { data: payload, isLoading, isError, refetch } = useGraph();
+  const { data: payload, isLoading, isError, refetch } = useBrainGraph();
   const [selectedNode, setSelectedNode] = useState<SelectedNode | null>(null);
   const [ready, setReady] = useState(false);
   const [showControls, setShowControls] = useState(false);
@@ -571,7 +780,9 @@ export default function GraphViewScreen() {
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data);
-      if (msg.type === "ready") {
+      if (msg.type === "log") {
+        console.log("[HealthBrain WebView]", msg.msg);
+      } else if (msg.type === "ready") {
         setReady(true);
       } else if (msg.type === "select") {
         setSelectedNode({
@@ -580,6 +791,7 @@ export default function GraphViewScreen() {
           group: msg.group,
           level: msg.level,
           isAlert: !!msg.isAlert,
+          nodeType: msg.nodeType ?? null,
         });
       } else if (msg.type === "deselect") {
         setSelectedNode(null);
@@ -594,7 +806,7 @@ export default function GraphViewScreen() {
       <View className="px-5 pb-3 pt-1">
         <Text className="text-2xl font-bold text-text-primary">Health Brain</Text>
         <Text className="mt-1 text-sm text-text-secondary">
-          Your 5-tier knowledge graph. Tap any node to inspect it.
+          Your living knowledge web — infinitely deep. Tap a hub to focus its branch.
         </Text>
 
         <View className="mt-4 flex-row items-stretch gap-2">
@@ -662,7 +874,10 @@ export default function GraphViewScreen() {
         <NodeInfoSheet
           node={selectedNode}
           connections={connections}
-          onClose={() => setSelectedNode(null)}
+          onClose={() => {
+            setSelectedNode(null);
+            sendControl({ type: "clearFocus" });
+          }}
         />
       ) : null}
     </SafeAreaView>

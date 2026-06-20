@@ -13,6 +13,7 @@ import {
 
 import { CategoryRow } from "@/components/CategoryRow";
 import { EmptyState, ErrorState, LoadingState } from "@/components/QueryStates";
+import { getQueryErrorMessage } from "@/lib/errors";
 import { ScreenShell } from "@/components/ScreenShell";
 import { colors } from "@/constants/theme";
 import { useVaultCategories } from "@/hooks/useHealthData";
@@ -295,7 +296,14 @@ function CategoryDetailView({
 
 export default function VaultScreen() {
   const router = useRouter();
-  const { data: categories, isLoading, isError, refetch } = useVaultCategories();
+  const {
+    data: categories,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    seedLoading,
+  } = useVaultCategories();
   const [view, setView] = useState<ViewMode>("categories");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -380,6 +388,12 @@ export default function VaultScreen() {
   };
 
   const totalRecords = cats.reduce((s, c) => s + c.records.length, 0);
+  const encryptedCount = cats.reduce(
+    (s, c) => s + c.records.filter((r) => r.encrypted).length,
+    0,
+  );
+  const encryptedPct =
+    totalRecords > 0 ? Math.round((encryptedCount / totalRecords) * 100) : 100;
 
   return (
     <ScreenShell>
@@ -511,7 +525,7 @@ export default function VaultScreen() {
             </View>
             <View className="flex-1 rounded-2xl border border-hairline bg-surface px-4 py-3">
               <Text className="text-xs text-text-muted">Encrypted</Text>
-              <Text className="mt-0.5 text-lg font-bold text-accent">100%</Text>
+              <Text className="mt-0.5 text-lg font-bold text-accent">{encryptedPct}%</Text>
             </View>
           </View>
 
@@ -534,11 +548,14 @@ export default function VaultScreen() {
             </TouchableOpacity>
           </View>
 
-          {isLoading ? (
+          {seedLoading || isLoading ? (
             <LoadingState label="Decrypting vault…" />
           ) : isError ? (
             <View className="mt-6">
-              <ErrorState onRetry={() => refetch()} />
+              <ErrorState
+                message={getQueryErrorMessage(error)}
+                onRetry={() => refetch()}
+              />
             </View>
           ) : cats.length === 0 ? (
             <View className="mt-6">

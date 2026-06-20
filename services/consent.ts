@@ -38,6 +38,24 @@ export async function revokeConsent(id: string): Promise<void> {
   if (error) throw error;
 }
 
+/** Append a security-audit entry for the signed-in user. */
+export async function addSecurityLog(
+  message: string,
+  icon = "shield-checkmark-outline",
+): Promise<void> {
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+  if (userError) throw userError;
+  if (!user) throw new Error("Not signed in.");
+
+  const { error } = await supabase
+    .from("security_logs")
+    .insert({ user_id: user.id, message, icon });
+  if (error) throw error;
+}
+
 export async function fetchSecurityLogs(): Promise<SecurityLog[]> {
   const { data, error } = await supabase
     .from("security_logs")

@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AiChatPanel } from "@/components/AiChatPanel";
 import { EmptyState, ErrorState, LoadingState } from "@/components/QueryStates";
+import { getQueryErrorMessage } from "@/lib/errors";
 import { SectionHeader } from "@/components/SectionHeader";
 import { TIME_SLOTS } from "@/constants/doctorData";
 import { colors } from "@/constants/theme";
@@ -445,7 +446,10 @@ export default function DoctorConnectScreen() {
           {doctorsQuery.isLoading ? (
             <LoadingState label="Loading your care team…" />
           ) : doctorsQuery.isError ? (
-            <ErrorState onRetry={() => doctorsQuery.refetch()} />
+            <ErrorState
+              message={getQueryErrorMessage(doctorsQuery.error)}
+              onRetry={() => doctorsQuery.refetch()}
+            />
           ) : doctors.length === 0 ? (
             <EmptyState message="No doctors in your network yet." />
           ) : (

@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 
 import { AccessRequestListItem } from "@/components/AccessRequestListItem";
 import { EmptyState, ErrorState, LoadingState } from "@/components/QueryStates";
+import { getQueryErrorMessage } from "@/lib/errors";
 import { QuickStatsRow } from "@/components/QuickStatsRow";
 import { ScreenShell } from "@/components/ScreenShell";
 import { SectionHeader } from "@/components/SectionHeader";
@@ -67,9 +68,9 @@ export default function DashboardScreen() {
     {
       id: "risk",
       label: "Risk Alert",
-      value: "None",
+      value: stats.data ? (stats.data.alerts > 0 ? String(stats.data.alerts) : "None") : "—",
       icon: "alert-circle-outline" as const,
-      tint: "#D97706",
+      tint: stats.data && stats.data.alerts > 0 ? "#EF4444" : "#D97706",
     },
   ];
 
@@ -102,7 +103,10 @@ export default function DashboardScreen() {
         {requests.isLoading ? (
           <LoadingState label="Loading requests…" />
         ) : requests.isError ? (
-          <ErrorState onRetry={() => requests.refetch()} />
+          <ErrorState
+            message={getQueryErrorMessage(requests.error)}
+            onRetry={() => requests.refetch()}
+          />
         ) : requests.data && requests.data.length > 0 ? (
           <View className="gap-3">
             {requests.data.map((req) => (

@@ -5,23 +5,26 @@ import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { ErrorState, LoadingState } from "@/components/QueryStates";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { useEnsureSeeded } from "@/hooks/useHealthData";
+import { getQueryErrorMessage } from "@/lib/errors";
+import { getSupabaseConfigError } from "@/lib/supabase";
 import { queryClient } from "@/lib/queryClient";
 import { colors } from "@/constants/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function AuthGate() {
-  const { session, initializing, isConfigured } = useAuth();
+  const { session, initializing, isConfigured, signOut } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const configError = getSupabaseConfigError();
 
-  // Seed demo content for the signed-in user (no-op once seeded).
-  useEnsureSeeded();
+  const seed = useEnsureSeeded();
 
   useEffect(() => {
     if (initializing) return;
@@ -44,6 +47,47 @@ function AuthGate() {
     return (
       <View className="flex-1 items-center justify-center bg-canvas">
         <ActivityIndicator size="large" color={colors.accent} />
+      </View>
+    );
+  }
+
+  if (session && configError) {
+    return (
+      <View className="flex-1 justify-center bg-canvas px-6">
+        <ErrorState message={configError} />
+        <TouchableOpacity
+          onPress={() => signOut()}
+          activeOpacity={0.85}
+          className="mt-4 items-center rounded-xl border border-hairline bg-surface py-3"
+        >
+          <Text className="text-sm font-semibold text-text-secondary">Sign out</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (session && seed.isLoading) {
+    return (
+      <View className="flex-1 justify-center bg-canvas">
+        <LoadingState label="Preparing your vault…" />
+      </View>
+    );
+  }
+
+  if (session && seed.isError) {
+    return (
+      <View className="flex-1 justify-center bg-canvas px-6">
+        <ErrorState
+          message={getQueryErrorMessage(seed.error)}
+          onRetry={() => seed.refetch()}
+        />
+        <TouchableOpacity
+          onPress={() => signOut()}
+          activeOpacity={0.85}
+          className="mt-4 items-center rounded-xl border border-hairline bg-surface py-3"
+        >
+          <Text className="text-sm font-semibold text-text-secondary">Sign out</Text>
+        </TouchableOpacity>
       </View>
     );
   }

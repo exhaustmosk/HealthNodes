@@ -15,10 +15,15 @@
       "backgroundColor": "#F4F6F8"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "HealthNode uses the camera to scan medical documents and prescriptions so it can extract and file them into your vault.",
+        "NSPhotoLibraryUsageDescription": "HealthNode reads photos you choose so it can extract medical records into your vault."
+      }
     },
     "android": {
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "permissions": ["CAMERA", "READ_EXTERNAL_STORAGE"]
     },
     "web": {
       "bundler": "metro",
@@ -39,6 +44,13 @@
         "expo-system-ui",
         {
           "backgroundColor": "#F4F6F8"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "HealthNode reads photos you choose so it can extract medical records into your vault.",
+          "cameraPermission": "HealthNode uses the camera to scan medical documents and prescriptions."
         }
       ]
     ],

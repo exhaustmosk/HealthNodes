@@ -109,10 +109,30 @@ export type ActivityItem = {
   time: string;
 };
 
+/** User-tunable settings, persisted as JSONB on profiles.preferences. */
+export type Preferences = {
+  aiAnomalyMonitoring: boolean;
+  requireApproval: boolean;
+  shareCrossLinks: boolean;
+  notifyAccessRequests: boolean;
+  notifyAppointments: boolean;
+  notifySecurityAlerts: boolean;
+};
+
+export const DEFAULT_PREFERENCES: Preferences = {
+  aiAnomalyMonitoring: true,
+  requireApproval: true,
+  shareCrossLinks: false,
+  notifyAccessRequests: true,
+  notifyAppointments: true,
+  notifySecurityAlerts: true,
+};
+
 export type Profile = {
   id: string;
   fullName: string;
   healthHandle: string | null;
   greeting: string;
   securityScore: number;
+  preferences: Preferences;
 };

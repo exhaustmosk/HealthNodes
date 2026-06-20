@@ -76,8 +76,11 @@ This creates every table, enum, index, RLS policy, function, and trigger.
 ### Option A — Dashboard (quickest)
 
 1. Open **SQL Editor → New query**.
-2. Paste the entire contents of [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
-3. Click **Run**. You should see `Success. No rows returned`.
+2. Paste the entire contents of [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) and **Run**.
+3. New query again, paste [`supabase/migrations/0002_structure_only_seed.sql`](supabase/migrations/0002_structure_only_seed.sql) and **Run**.
+   - `0001` creates the schema. `0002` switches the seeder to **structure-only**
+     (empty vault, no demo records or access requests) and clears any demo data
+     left over from earlier testing.
 
 ### Option B — Supabase CLI
 
@@ -108,15 +111,20 @@ The app uses **email + password** auth.
 2. Fill in name, health handle, **email**, and a **password** (≥ 6 chars).
 3. Finish the flow. On success the app:
    - inserts a `profiles` row (via the `on_auth_user_created` trigger), and
-   - calls the `seed_demo_data()` RPC, which populates your vault with the same
-     demo content the app originally shipped (records, doctors, appointments,
-     requests, the Health Brain graph, etc.).
+   - calls the `seed_demo_data()` RPC, which sets up the **empty scaffolding**:
+     6 empty vault categories, your care-team doctor directory, and the Health
+     Brain graph skeleton (Root → Hubs → Sub-Hubs). **No medical records or
+     access requests are pre-filled.**
 
-You'll land on the dashboard with live data. 🎉
+You'll land on an empty dashboard. Fill it in by:
+- **Vault** → tap **Upload** to scan a document, review the extracted record, and
+  save it. Medication entries also grow the Health Brain graph.
+- **Requests** → tap **Simulate incoming request** to generate a realistic
+  inbound access request (scoped to your actual vault categories).
+- **Connect** → book appointments against the seeded doctor directory.
 
-> Seeding is **idempotent** — it runs once per user (guarded by `profiles.seeded`).
-> The app also calls it on every authenticated launch as a safety net, so it's a
-> no-op after the first time.
+> Seeding is **idempotent** — it runs once per user (guarded by `profiles.seeded`)
+> and only ever creates empty structure, never content.
 
 ---
 

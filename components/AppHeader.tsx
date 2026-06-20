@@ -22,22 +22,16 @@ export function AppHeader() {
           className="h-12 w-12"
         />
 
-        <View className="flex-row items-center gap-3">
-          <TouchableOpacity
-            activeOpacity={0.7}
-            className="h-10 w-10 items-center justify-center rounded-full bg-surface"
-          >
-            <Ionicons
-              name="notifications-outline"
-              size={20}
-              color={colors.textSecondary}
-            />
-          </TouchableOpacity>
-
-          <View className="h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-hairline bg-accent-light">
-            <Ionicons name="person" size={18} color={colors.accentDeep} />
-          </View>
-        </View>
+        <TouchableOpacity
+          activeOpacity={0.7}
+          className="h-10 w-10 items-center justify-center rounded-full bg-surface"
+        >
+          <Ionicons
+            name="notifications-outline"
+            size={20}
+            color={colors.textSecondary}
+          />
+        </TouchableOpacity>
       </View>
     </View>
   );

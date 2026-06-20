@@ -14,8 +14,10 @@ import { EmptyState, LoadingState } from "@/components/QueryStates";
 import { colors } from "@/constants/theme";
 import {
   useActiveConsents,
+  useProfile,
   useRevokeConsent,
   useSecurityLogs,
+  useSnapshotStats,
 } from "@/hooks/useHealthData";
 
 if (
@@ -34,10 +36,15 @@ export default function ConsentRegistryScreen({
 }: ConsentRegistryScreenProps) {
   const consents = useActiveConsents();
   const logs = useSecurityLogs();
+  const stats = useSnapshotStats();
+  const profile = useProfile();
   const revoke = useRevokeConsent();
 
   const tokens = consents.data ?? [];
   const securityLogs = logs.data ?? [];
+  const anomalies = stats.data?.alerts ?? 0;
+  const keyStatus =
+    profile.data && profile.data.securityScore >= 90 ? "Secure" : "Review";
 
   const revokeAccess = (id: string) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -158,11 +165,17 @@ export default function ConsentRegistryScreen({
         <View className="mt-5 flex-row gap-3">
           <View className="flex-1 rounded-2xl border border-gray-200 bg-gray-50 px-4 py-3">
             <Text className="text-xs text-text-muted">Anomalies</Text>
-            <Text className="mt-0.5 text-xl font-bold text-accent">0</Text>
+            <Text
+              className={`mt-0.5 text-xl font-bold ${
+                anomalies > 0 ? "text-red-500" : "text-accent"
+              }`}
+            >
+              {anomalies}
+            </Text>
           </View>
           <View className="flex-1 rounded-2xl border border-gray-200 bg-gray-50 px-4 py-3">
             <Text className="text-xs text-text-muted">Key Status</Text>
-            <Text className="mt-0.5 text-xl font-bold text-accent">Secure</Text>
+            <Text className="mt-0.5 text-xl font-bold text-accent">{keyStatus}</Text>
           </View>
         </View>
       </ScrollView>

@@ -12,7 +12,13 @@ import {
 
 import { colors } from "@/constants/theme";
 import { AI_SUGGESTIONS } from "@/constants/doctorData";
-import { useProfile } from "@/hooks/useHealthData";
+import {
+  useAppointments,
+  useDoctors,
+  useProfile,
+  useVaultCategories,
+} from "@/hooks/useHealthData";
+import type { Appointment, Doctor, VaultCategory } from "@/lib/models";
 
 type ChatMessage = {
   id: string;
@@ -20,29 +26,71 @@ type ChatMessage = {
   text: string;
 };
 
+type AiContext = {
+  categories: VaultCategory[];
+  appointments: Appointment[];
+  doctors: Doctor[];
+};
+
 function buildWelcome(name: string): ChatMessage {
   return {
     id: "welcome",
     role: "assistant",
-    text: `Hi ${name}! I'm your HealthNode AI assistant. I can help with appointments, medications, and vault questions — all processed privately on your device.`,
+    text: `Hi ${name}! I'm your HealthNode AI assistant. I can help with appointments, medications, and vault questions — all answered from your live vault.`,
   };
 }
 
-function getAiReply(input: string): string {
+/** Generates a reply grounded entirely in the user's live backend data. */
+function getAiReply(input: string, ctx: AiContext): string {
   const q = input.toLowerCase();
-  if (q.includes("appointment") || q.includes("next"))
-    return "Your next appointment is with Dr. Amit Patel (Cardiology) on Jun 25, 2026 at 10:30 AM at City General Hospital. Would you like me to send a reminder?";
-  if (q.includes("medication") || q.includes("medicine") || q.includes("drug"))
-    return "You have 3 active medications: Atorvastatin 20mg (nightly), Metformin 500mg (twice daily), and Amlodipine 5mg (morning). All are verified and E2EE-sealed in your vault.";
-  if (q.includes("chest") || q.includes("cardio") || q.includes("heart"))
-    return "For chest pain or cardiac concerns, I recommend contacting Dr. Amit Patel (Cardiology) at City General. His next available slot is Jun 25 at 10:30 AM. For emergencies, please call emergency services immediately.";
-  if (q.includes("lab") || q.includes("result") || q.includes("hba1c"))
-    return "Your latest lab panel (Jun 08): LDL 98, HbA1c 6.4%, CBC normal, LFT normal. Lipid profile is within target on current statin therapy. Full reports are in your Vault under Lab Reports.";
-  if (q.includes("doctor") || q.includes("contact"))
-    return "Your care team: Dr. Amit Patel (Cardiology), Dr. Priya Sharma (Endocrinology), Dr. Abhishek Ranjan (Internal Medicine), Dr. Kavitha Menon (General Medicine). Tap Doctor Connect to book or message any of them.";
+  const upcoming = ctx.appointments.filter((a) => a.status === "upcoming");
+  const meds = ctx.categories.find((c) => c.slug === "rx")?.records ?? [];
+  const activeMeds = meds.filter((m) => m.status !== "expired");
+  const labs = ctx.categories.find((c) => c.slug === "lab")?.records ?? [];
+
+  if (q.includes("appointment") || q.includes("next") || q.includes("visit")) {
+    if (upcoming.length === 0)
+      return "You have no upcoming appointments. Open Doctor Connect to book one.";
+    const a = upcoming[0];
+    return `Your next appointment is with ${a.doctorName} (${a.specialty}) on ${a.date} at ${a.time}${
+      a.hospital ? ` at ${a.hospital}` : ""
+    }.`;
+  }
+  if (q.includes("medication") || q.includes("medicine") || q.includes("drug")) {
+    if (activeMeds.length === 0)
+      return "I don't see any active medications in your vault right now.";
+    const list = activeMeds
+      .map((m) => `${m.title}${m.subtitle ? ` (${m.subtitle})` : ""}`)
+      .join(", ");
+    return `You have ${activeMeds.length} active medication${
+      activeMeds.length === 1 ? "" : "s"
+    }: ${list}. All are E2EE-sealed in your vault.`;
+  }
+  if (q.includes("chest") || q.includes("cardio") || q.includes("heart")) {
+    const cardio = ctx.doctors.find((d) => /cardio/i.test(d.specialty));
+    if (cardio)
+      return `For cardiac concerns, contact ${cardio.name} (${cardio.specialty})${
+        cardio.hospital ? ` at ${cardio.hospital}` : ""
+      }. Next slot: ${cardio.nextSlot}. For emergencies, call emergency services immediately.`;
+    return "For chest pain, please contact your physician or emergency services immediately.";
+  }
+  if (q.includes("lab") || q.includes("result") || q.includes("hba1c")) {
+    if (labs.length === 0) return "No lab reports found in your vault yet.";
+    const recent = labs
+      .slice(0, 4)
+      .map((l) => `${l.title} (${l.subtitle})`)
+      .join("; ");
+    return `Your latest lab results — ${recent}. Full reports live in your Vault under Lab Reports.`;
+  }
+  if (q.includes("doctor") || q.includes("contact") || q.includes("team")) {
+    if (ctx.doctors.length === 0)
+      return "You don't have any doctors in your network yet.";
+    const team = ctx.doctors.map((d) => `${d.name} (${d.specialty})`).join(", ");
+    return `Your care team: ${team}. Tap Doctor Connect to book or message any of them.`;
+  }
   if (q.includes("hello") || q.includes("hi"))
     return "Hello! How can I help you with your health vault today?";
-  return "I've noted your question. Based on your vault data, everything looks stable. For specific medical advice, please consult your doctor. I can help you book an appointment or review your records.";
+  return "I can summarize your medications, lab results, upcoming appointments, or care team — just ask.";
 }
 
 type AiChatPanelProps = {
@@ -52,6 +100,9 @@ type AiChatPanelProps = {
 
 export function AiChatPanel({ onClose, embedded = false }: AiChatPanelProps) {
   const { data: profile } = useProfile();
+  const { data: categories } = useVaultCategories();
+  const { data: appointments } = useAppointments();
+  const { data: doctors } = useDoctors();
   const firstName = profile?.fullName?.split(" ")[0] ?? "there";
   const [messages, setMessages] = useState<ChatMessage[]>([
     buildWelcome(firstName),
@@ -69,7 +120,11 @@ export function AiChatPanel({ onClose, embedded = false }: AiChatPanelProps) {
     const reply: ChatMessage = {
       id: `a-${Date.now()}`,
       role: "assistant",
-      text: getAiReply(text),
+      text: getAiReply(text, {
+        categories: categories ?? [],
+        appointments: appointments ?? [],
+        doctors: doctors ?? [],
+      }),
     };
     setMessages((prev) => [...prev, userMsg, reply]);
     setInput("");

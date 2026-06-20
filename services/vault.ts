@@ -24,20 +24,30 @@ function mapRecord(row: RecordRow): VaultRecord {
   };
 }
 
-type CategoryWithRecords = CategoryRow & { vault_records: RecordRow[] };
-
-/** Fetch all categories with their nested records in a single round trip. */
+/** Fetch categories and records in two queries (avoids PostgREST embed issues). */
 export async function fetchVaultCategories(): Promise<VaultCategory[]> {
-  const { data, error } = await supabase
+  const { data: categories, error: catError } = await supabase
     .from("vault_categories")
-    .select("*, vault_records(*)")
-    .order("sort_order", { ascending: true })
-    .returns<CategoryWithRecords[]>();
+    .select("*")
+    .order("sort_order", { ascending: true });
 
-  if (error) throw error;
+  if (catError) throw catError;
 
-  return (data ?? []).map((cat) => {
-    const records = [...(cat.vault_records ?? [])].sort((a, b) =>
+  const { data: records, error: recError } = await supabase
+    .from("vault_records")
+    .select("*");
+
+  if (recError) throw recError;
+
+  const byCategory = new Map<string, RecordRow[]>();
+  for (const row of records ?? []) {
+    const list = byCategory.get(row.category_id) ?? [];
+    list.push(row);
+    byCategory.set(row.category_id, list);
+  }
+
+  return (categories ?? []).map((cat) => {
+    const catRecords = [...(byCategory.get(cat.id) ?? [])].sort((a, b) =>
       (b.record_date ?? "").localeCompare(a.record_date ?? ""),
     );
     return {
@@ -46,7 +56,7 @@ export async function fetchVaultCategories(): Promise<VaultCategory[]> {
       label: cat.label,
       icon: cat.icon as IoniconName,
       description: cat.description,
-      records: records.map(mapRecord),
+      records: catRecords.map(mapRecord),
     };
   });
 }

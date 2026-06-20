@@ -26,6 +26,7 @@ export type Database = {
           greeting: string;
           security_score: number;
           seeded: boolean;
+          preferences: Record<string, unknown> | null;
         } & Timestamps;
         Insert: {
           id: string;
@@ -34,6 +35,7 @@ export type Database = {
           greeting?: string;
           security_score?: number;
           seeded?: boolean;
+          preferences?: Record<string, unknown> | null;
         };
         Update: Partial<Database["public"]["Tables"]["profiles"]["Insert"]>;
         Relationships: [];
