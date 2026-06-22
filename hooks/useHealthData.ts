@@ -8,7 +8,7 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import type { AppointmentStatus, RequestStatus } from "@/lib/database.types";
 import { augmentGraph } from "@/lib/graphAugment";
-import type { AccessRequest } from "@/lib/models";
+import type { AccessRequest, VaultRecord } from "@/lib/models";
 import {
   fetchActivity,
   fetchSnapshotStats,
@@ -37,12 +37,38 @@ import {
   decideRequest,
   fetchPendingRequests,
   generateAccessRequest,
+  verifyRequestSignature,
 } from "@/services/requests";
+import { verifyConsentSignature } from "@/services/consent";
+import { ensureRegisteredEntities } from "@/services/entities";
+import { ensurePatientCrypto, rotatePatientKeys } from "@/services/keys";
+import {
+  buildClinicalContext,
+  fetchLatestSafetyScan,
+  runClinicalSafetyScan,
+  type ClinicalContext,
+} from "@/services/clinicalSafety";
+import {
+  buildFraudContext,
+  fetchLatestFraudScan,
+  runFraudDetectionScan,
+  type FraudContext,
+} from "@/services/fraudDetection";
+import {
+  openGranteeAccessSession,
+  type AccessSessionResult,
+} from "@/services/accessSession";
 import {
   createVaultRecord,
+  deleteVaultRecord,
   fetchVaultCategories,
   type NewVaultRecord,
 } from "@/services/vault";
+import {
+  countUnreadNotifications,
+  fetchNotifications,
+  markNotificationsRead,
+} from "@/services/notifications";
 
 /** Central registry of query keys, scoped by user id. */
 export const qk = {
@@ -56,6 +82,8 @@ export const qk = {
   activity: (u?: string) => ["activity", u] as const,
   snapshot: (u?: string) => ["snapshot", u] as const,
   graph: (u?: string) => ["graph", u] as const,
+  notifications: (u?: string) => ["notifications", u] as const,
+  notificationBadge: (u?: string) => ["notificationBadge", u] as const,
 };
 
 /** Fire-and-forget seeding so a fresh account immediately has vault structure. */
@@ -69,7 +97,28 @@ export function useEnsureSeeded() {
     queryKey: ["seed", uid],
     queryFn: async () => {
       await ensureSeeded();
+      await ensureRegisteredEntities().catch(() => {
+        /* migration 0005 may not be applied yet */
+      });
+      await ensurePatientCrypto().catch(() => {
+        /* keys generated on first approve or in Profile */
+      });
       qc.invalidateQueries();
+      return true;
+    },
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** Ensure the patient has an Ed25519 signing keypair for access authorization. */
+export function useEnsureSigningKeys() {
+  const { uid, enabled } = useScope();
+  return useQuery({
+    queryKey: ["signingKeys", uid],
+    queryFn: async () => {
+      await ensurePatientCrypto();
       return true;
     },
     enabled,
@@ -147,7 +196,23 @@ export function useCreateRecord() {
   return useMutation({
     mutationFn: (input: Omit<NewVaultRecord, "userId">) =>
       createVaultRecord({ ...input, userId: uid! }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.vault(uid) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.vault(uid) });
+      qc.invalidateQueries({ queryKey: qk.snapshot(uid) });
+    },
+  });
+}
+
+export function useDeleteRecord() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (record: VaultRecord) => deleteVaultRecord(record),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.vault(uid) });
+      qc.invalidateQueries({ queryKey: qk.snapshot(uid) });
+      qc.invalidateQueries({ queryKey: qk.graph(uid) });
+    },
   });
 }
 
@@ -208,8 +273,40 @@ export function useDecideRequest() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.requests(uid) });
       qc.invalidateQueries({ queryKey: qk.consents(uid) });
+      qc.invalidateQueries({ queryKey: qk.securityLogs(uid) });
       qc.invalidateQueries({ queryKey: qk.activity(uid) });
       qc.invalidateQueries({ queryKey: qk.snapshot(uid) });
+      qc.invalidateQueries({ queryKey: qk.notifications(uid) });
+      qc.invalidateQueries({ queryKey: qk.notificationBadge(uid) });
+    },
+  });
+}
+
+export function useVerifyRequestSignature() {
+  return useMutation({
+    mutationFn: (request: AccessRequest) => verifyRequestSignature(request),
+  });
+}
+
+export function useVerifyConsent() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (consentId: string) => verifyConsentSignature(consentId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.securityLogs(uid) });
+    },
+  });
+}
+
+export function useRotateSigningKeys() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: rotatePatientKeys,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.profile(uid) });
+      qc.invalidateQueries({ queryKey: qk.securityLogs(uid) });
     },
   });
 }
@@ -219,7 +316,11 @@ export function useGenerateRequest() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => generateAccessRequest(uid!),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.requests(uid) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.requests(uid) });
+      qc.invalidateQueries({ queryKey: qk.notifications(uid) });
+      qc.invalidateQueries({ queryKey: qk.notificationBadge(uid) });
+    },
   });
 }
 
@@ -244,6 +345,76 @@ export function useRevokeConsent() {
   });
 }
 
+/** Open a consent-gated decrypt session (demo grantee view). */
+export function useOpenAccessSession() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (consentId: string) => openGranteeAccessSession(consentId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.securityLogs(uid) });
+    },
+  });
+}
+
+export type { AccessSessionResult, ClinicalContext, FraudContext };
+
+export function useLatestSafetyScan() {
+  const { uid, enabled } = useScope();
+  return useQuery({
+    queryKey: ["safetyScan", "latest", uid],
+    queryFn: fetchLatestSafetyScan,
+    enabled,
+  });
+}
+
+export function useClinicalSafetyScan() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (context: ClinicalContext) => runClinicalSafetyScan(uid!, context),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["safetyScan", "latest", uid] });
+      qc.invalidateQueries({ queryKey: qk.snapshot(uid) });
+      qc.invalidateQueries({ queryKey: qk.securityLogs(uid) });
+      qc.invalidateQueries({ queryKey: qk.activity(uid) });
+      qc.invalidateQueries({ queryKey: qk.graph(uid) });
+      qc.invalidateQueries({ queryKey: qk.notifications(uid) });
+      qc.invalidateQueries({ queryKey: qk.notificationBadge(uid) });
+    },
+  });
+}
+
+export { buildClinicalContext };
+
+export function useLatestFraudScan() {
+  const { uid, enabled } = useScope();
+  return useQuery({
+    queryKey: ["fraudScan", "latest", uid],
+    queryFn: fetchLatestFraudScan,
+    enabled,
+  });
+}
+
+export function useFraudDetectionScan() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (context: FraudContext) => runFraudDetectionScan(uid!, context),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["fraudScan", "latest", uid] });
+      qc.invalidateQueries({ queryKey: qk.snapshot(uid) });
+      qc.invalidateQueries({ queryKey: qk.securityLogs(uid) });
+      qc.invalidateQueries({ queryKey: qk.activity(uid) });
+      qc.invalidateQueries({ queryKey: qk.graph(uid) });
+      qc.invalidateQueries({ queryKey: qk.notifications(uid) });
+      qc.invalidateQueries({ queryKey: qk.notificationBadge(uid) });
+    },
+  });
+}
+
+export { buildFraudContext };
+
 export function useSecurityLogs() {
   const { uid, enabled } = useScope();
   return useQuery({
@@ -256,6 +427,37 @@ export function useSecurityLogs() {
 export function useActivity() {
   const { uid, enabled } = useScope();
   return useQuery({ queryKey: qk.activity(uid), queryFn: fetchActivity, enabled });
+}
+
+export function useNotifications() {
+  const { uid, enabled } = useScope();
+  return useQuery({
+    queryKey: qk.notifications(uid),
+    queryFn: fetchNotifications,
+    enabled,
+  });
+}
+
+export function useNotificationBadge() {
+  const { uid, enabled } = useScope();
+  return useQuery({
+    queryKey: qk.notificationBadge(uid),
+    queryFn: countUnreadNotifications,
+    enabled,
+    refetchInterval: 45_000,
+  });
+}
+
+export function useMarkNotificationsRead() {
+  const { uid } = useScope();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: markNotificationsRead,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.notificationBadge(uid) });
+      qc.invalidateQueries({ queryKey: qk.notifications(uid) });
+    },
+  });
 }
 
 export function useSnapshotStats() {

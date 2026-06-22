@@ -27,6 +27,10 @@ export type Database = {
           security_score: number;
           seeded: boolean;
           preferences: Record<string, unknown> | null;
+          public_key: string | null;
+          key_fingerprint: string | null;
+          key_algorithm: string;
+          key_created_at: string | null;
         } & Timestamps;
         Insert: {
           id: string;
@@ -36,6 +40,10 @@ export type Database = {
           security_score?: number;
           seeded?: boolean;
           preferences?: Record<string, unknown> | null;
+          public_key?: string | null;
+          key_fingerprint?: string | null;
+          key_algorithm?: string;
+          key_created_at?: string | null;
         };
         Update: Partial<Database["public"]["Tables"]["profiles"]["Insert"]>;
         Relationships: [];
@@ -75,6 +83,16 @@ export type Database = {
           encrypted: boolean;
           tags: string[];
           summary: string;
+          storage_path: string | null;
+          file_name: string | null;
+          mime_type: string | null;
+          file_size: number | null;
+          wrapped_dek: string | null;
+          dek_wrap_nonce: string | null;
+          encrypted_metadata: string | null;
+          metadata_nonce: string | null;
+          file_nonce: string | null;
+          encryption_version: number;
         } & Timestamps;
         Insert: {
           id?: string;
@@ -88,6 +106,16 @@ export type Database = {
           encrypted?: boolean;
           tags?: string[];
           summary?: string;
+          storage_path?: string | null;
+          file_name?: string | null;
+          mime_type?: string | null;
+          file_size?: number | null;
+          wrapped_dek?: string | null;
+          dek_wrap_nonce?: string | null;
+          encrypted_metadata?: string | null;
+          metadata_nonce?: string | null;
+          file_nonce?: string | null;
+          encryption_version?: number;
         };
         Update: Partial<Database["public"]["Tables"]["vault_records"]["Insert"]>;
         Relationships: [];
@@ -166,6 +194,13 @@ export type Database = {
           verified: boolean;
           status: RequestStatus;
           requested_at: string;
+          entity_id: string | null;
+          request_payload: Record<string, unknown> | null;
+          payload_hash: string | null;
+          requester_signature: string | null;
+          patient_signature: string | null;
+          signed_at: string | null;
+          signature_algorithm: string;
         } & Timestamps;
         Insert: {
           id?: string;
@@ -182,6 +217,13 @@ export type Database = {
           verified?: boolean;
           status?: RequestStatus;
           requested_at?: string;
+          entity_id?: string | null;
+          request_payload?: Record<string, unknown> | null;
+          payload_hash?: string | null;
+          requester_signature?: string | null;
+          patient_signature?: string | null;
+          signed_at?: string | null;
+          signature_algorithm?: string;
         };
         Update: Partial<Database["public"]["Tables"]["access_requests"]["Insert"]>;
         Relationships: [];
@@ -195,6 +237,12 @@ export type Database = {
           scope: string;
           status: ConsentStatus;
           expires_at: string | null;
+          authorization_payload: Record<string, unknown> | null;
+          payload_hash: string | null;
+          patient_signature: string | null;
+          signature_algorithm: string;
+          grantee_fingerprint: string | null;
+          record_key_grants: Record<string, unknown>[];
         } & Timestamps;
         Insert: {
           id?: string;
@@ -204,6 +252,12 @@ export type Database = {
           scope?: string;
           status?: ConsentStatus;
           expires_at?: string | null;
+          authorization_payload?: Record<string, unknown> | null;
+          payload_hash?: string | null;
+          patient_signature?: string | null;
+          signature_algorithm?: string;
+          grantee_fingerprint?: string | null;
+          record_key_grants?: Record<string, unknown>[];
         };
         Update: Partial<Database["public"]["Tables"]["consent_tokens"]["Insert"]>;
         Relationships: [];
@@ -286,6 +340,122 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["graph_edges"]["Insert"]>;
         Relationships: [];
       };
+      registered_entities: {
+        Row: {
+          id: string;
+          slug: string;
+          name: string;
+          entity_type: string;
+          public_key: string;
+          key_fingerprint: string;
+          key_algorithm: string;
+          verified: boolean;
+          encryption_public_key: string | null;
+          encryption_key_fingerprint: string | null;
+        } & Timestamps;
+        Insert: {
+          id?: string;
+          slug: string;
+          name: string;
+          entity_type: string;
+          public_key: string;
+          key_fingerprint: string;
+          key_algorithm?: string;
+          verified?: boolean;
+          encryption_public_key?: string | null;
+          encryption_key_fingerprint?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["registered_entities"]["Insert"]>;
+        Relationships: [];
+      };
+      clinical_safety_scans: {
+        Row: {
+          id: string;
+          user_id: string;
+          consent_id: string | null;
+          authorization_label: string;
+          risk_level: string;
+          medication_count: number;
+          allergy_count: number;
+          finding_count: number;
+          findings: Record<string, unknown>[];
+          summary: string;
+          used_ai: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          consent_id?: string | null;
+          authorization_label?: string;
+          risk_level?: string;
+          medication_count?: number;
+          allergy_count?: number;
+          finding_count?: number;
+          findings?: Record<string, unknown>[];
+          summary?: string;
+          used_ai?: boolean;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["clinical_safety_scans"]["Insert"]>;
+        Relationships: [];
+      };
+      fraud_detection_scans: {
+        Row: {
+          id: string;
+          user_id: string;
+          consent_id: string | null;
+          authorization_label: string;
+          risk_level: string;
+          prescription_count: number;
+          insurance_count: number;
+          finding_count: number;
+          findings: Record<string, unknown>[];
+          summary: string;
+          used_ai: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          consent_id?: string | null;
+          authorization_label?: string;
+          risk_level?: string;
+          prescription_count?: number;
+          insurance_count?: number;
+          finding_count?: number;
+          findings?: Record<string, unknown>[];
+          summary?: string;
+          used_ai?: boolean;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["fraud_detection_scans"]["Insert"]>;
+        Relationships: [];
+      };
+      authorization_proofs: {
+        Row: {
+          id: string;
+          user_id: string;
+          consent_id: string | null;
+          request_id: string | null;
+          event_type: string;
+          payload_hash: string | null;
+          signature_valid: boolean | null;
+          message: string;
+        } & Timestamps;
+        Insert: {
+          id?: string;
+          user_id: string;
+          consent_id?: string | null;
+          request_id?: string | null;
+          event_type: string;
+          payload_hash?: string | null;
+          signature_valid?: boolean | null;
+          message?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["authorization_proofs"]["Insert"]>;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -309,6 +479,10 @@ export type Database = {
           depth: number;
           path: string[];
         }[];
+      };
+      expire_stale_consents: {
+        Args: Record<string, never>;
+        Returns: undefined;
       };
     };
     Enums: {

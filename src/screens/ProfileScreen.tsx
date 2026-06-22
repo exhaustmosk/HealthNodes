@@ -1,7 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Linking,
   Modal,
@@ -25,6 +27,7 @@ import {
   useAppointments,
   useDoctors,
   useProfile,
+  useRotateSigningKeys,
   useSecurityLogs,
   useUpdatePreferences,
   useUpdateProfile,
@@ -88,12 +91,14 @@ function ToggleRow({
   );
 }
 
-export default function ProfileScreen() {
+export default function ProfileScreen({ onBack }: { onBack?: () => void } = {}) {
+  const router = useRouter();
   const { user, signOut } = useAuth();
   const { data: profile } = useProfile();
   const updateProfile = useUpdateProfile();
   const updatePreferences = useUpdatePreferences();
   const addSecurityLog = useAddSecurityLog();
+  const rotateSigningKeys = useRotateSigningKeys();
 
   const categories = useVaultCategories();
   const doctors = useDoctors();
@@ -110,6 +115,7 @@ export default function ProfileScreen() {
   const [optimistic, setOptimistic] = useState<Preferences | null>(null);
   const [prefError, setPrefError] = useState<string | null>(null);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
 
   const serverPrefs = profile?.preferences ?? DEFAULT_PREFERENCES;
   const prefs = optimistic ?? serverPrefs;
@@ -156,13 +162,16 @@ export default function ProfileScreen() {
 
   const rotateKeys = () => {
     setKeyNotice(null);
-    addSecurityLog.mutate(
-      { message: "Encryption key pair rotated on-device.", icon: "key-outline" },
-      {
-        onSuccess: () => setKeyNotice("New key pair generated and logged."),
-        onError: (e) => setKeyNotice(getQueryErrorMessage(e)),
+    rotateSigningKeys.mutate(undefined, {
+      onSuccess: (info) => {
+        addSecurityLog.mutate({
+          message: `Ed25519 signing key rotated. New fingerprint ${info.fingerprint}.`,
+          icon: "key-outline",
+        });
+        setKeyNotice(`New signing key published · ${info.fingerprint.slice(0, 12)}…`);
       },
-    );
+      onError: (e) => setKeyNotice(getQueryErrorMessage(e)),
+    });
   };
 
   const closeModal = () => {
@@ -171,8 +180,43 @@ export default function ProfileScreen() {
     setKeyNotice(null);
   };
 
+  const performSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await signOut();
+      router.replace("/");
+    } catch (e) {
+      Alert.alert(
+        "Sign out failed",
+        e instanceof Error ? e.message : "Could not sign out. Try again.",
+      );
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const confirmSignOut = () => {
+    Alert.alert(
+      "Sign out?",
+      "You'll return to the login screen. Your vault data stays encrypted on the server.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Sign out", style: "destructive", onPress: () => void performSignOut() },
+      ],
+    );
+  };
+
   return (
     <ScreenShell>
+      {onBack ? (
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={onBack}
+          className="mb-2 h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white"
+        >
+          <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
+        </TouchableOpacity>
+      ) : null}
       {/* Identity */}
       <View className="items-center pt-4">
         <View className="h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-accent/20 bg-accent-light">
@@ -308,11 +352,18 @@ export default function ProfileScreen() {
 
       <TouchableOpacity
         activeOpacity={0.8}
-        onPress={signOut}
-        className="mt-8 flex-row items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 py-4"
+        onPress={confirmSignOut}
+        disabled={signingOut}
+        className="mb-24 mt-8 flex-row items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 py-4"
       >
-        <Ionicons name="log-out-outline" size={18} color="#EF4444" />
-        <Text className="text-sm font-bold text-red-500">Sign Out</Text>
+        {signingOut ? (
+          <ActivityIndicator size="small" color="#EF4444" />
+        ) : (
+          <Ionicons name="log-out-outline" size={18} color="#EF4444" />
+        )}
+        <Text className="text-sm font-bold text-red-500">
+          {signingOut ? "Signing out…" : "Sign Out"}
+        </Text>
       </TouchableOpacity>
 
       {/* Settings modal */}
@@ -401,21 +452,30 @@ export default function ProfileScreen() {
                         {profile ? `${profile.securityScore}%` : "—"}
                       </Text>
                     </View>
+                    {profile?.keyFingerprint ? (
+                      <Text className="mt-2 font-mono text-xs text-text-muted">
+                        Ed25519 fingerprint {profile.keyFingerprint}
+                      </Text>
+                    ) : (
+                      <Text className="mt-2 text-xs text-amber-700">
+                        No signing key published — generate one to approve access requests.
+                      </Text>
+                    )}
                   </Card>
 
                   <TouchableOpacity
                     activeOpacity={0.85}
                     onPress={rotateKeys}
-                    disabled={addSecurityLog.isPending}
+                    disabled={rotateSigningKeys.isPending}
                     className="mb-2 flex-row items-center justify-center gap-2 rounded-2xl bg-accent py-3.5"
                   >
-                    {addSecurityLog.isPending ? (
+                    {rotateSigningKeys.isPending ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
                       <Ionicons name="refresh" size={16} color="#FFFFFF" />
                     )}
                     <Text className="text-sm font-bold text-white">
-                      Rotate encryption keys
+                      Rotate signing keys
                     </Text>
                   </TouchableOpacity>
                   {keyNotice ? (

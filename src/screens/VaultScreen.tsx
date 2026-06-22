@@ -2,6 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
   LayoutAnimation,
   Platform,
   Text,
@@ -16,8 +18,18 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/QueryStates";
 import { getQueryErrorMessage } from "@/lib/errors";
 import { ScreenShell } from "@/components/ScreenShell";
 import { colors } from "@/constants/theme";
-import { useVaultCategories } from "@/hooks/useHealthData";
+import { useDeleteRecord, useVaultCategories } from "@/hooks/useHealthData";
+import { downloadDecryptedDocument } from "@/services/vault";
+import { openLocalDocument, shareLocalDocument } from "@/lib/openDocument";
 import type { VaultCategory, VaultRecord, VaultRecordStatus } from "@/lib/models";
+
+function formatBytes(bytes: number | null): string {
+  if (bytes == null) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 
 if (
   Platform.OS === "android" &&
@@ -92,12 +104,22 @@ function RecordRow({
         </View>
         <StatusBadge status={record.status} />
       </View>
-      {record.encrypted ? (
-        <View className="mt-2 flex-row items-center gap-1">
-          <Ionicons name="lock-closed" size={12} color={colors.accent} />
-          <Text className="text-[10px] font-medium text-accent">E2EE sealed</Text>
-        </View>
-      ) : null}
+      <View className="mt-2 flex-row items-center gap-3">
+        {record.encrypted ? (
+          <View className="flex-row items-center gap-1">
+            <Ionicons name="lock-closed" size={12} color={colors.accent} />
+            <Text className="text-[10px] font-medium text-accent">E2EE sealed</Text>
+          </View>
+        ) : null}
+        {record.attachment ? (
+          <View className="flex-row items-center gap-1">
+            <Ionicons name="attach" size={13} color={colors.textMuted} />
+            <Text className="text-[10px] font-medium text-text-muted">
+              Original on file
+            </Text>
+          </View>
+        ) : null}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -107,12 +129,66 @@ function RecordDetailView({
   categoryLabel,
   onBack,
   onAction,
+  onDelete,
+  deleting,
 }: {
   record: VaultRecord;
   categoryLabel: string;
   onBack: () => void;
   onAction: (msg: string) => void;
+  onDelete: () => void;
+  deleting: boolean;
 }) {
+  const [busy, setBusy] = useState<null | "open" | "download" | "share">(null);
+  const attachment = record.attachment;
+
+  const openDocument = async () => {
+    if (!attachment) return;
+    setBusy("open");
+    try {
+      const { uri, mimeType } = await downloadDecryptedDocument(record);
+      await openLocalDocument(uri, mimeType);
+    } catch (e) {
+      onAction(
+        e instanceof Error ? e.message : "Couldn't open the document.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const downloadDocument = async () => {
+    if (!attachment) return;
+    setBusy("download");
+    try {
+      const { uri, mimeType, fileName } = await downloadDecryptedDocument(record);
+      await shareLocalDocument(uri, mimeType, `Save ${fileName}`);
+    } catch (e) {
+      onAction(
+        e instanceof Error ? e.message : "Couldn't download the document.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const shareSecureLink = async () => {
+    if (!attachment) {
+      onAction("No original document is attached to this record.");
+      return;
+    }
+    setBusy("share");
+    try {
+      const { uri, mimeType, fileName } = await downloadDecryptedDocument(record);
+      await shareLocalDocument(uri, mimeType, `Share ${fileName}`);
+      onAction("Decrypted document ready to share.");
+    } catch (e) {
+      onAction(e instanceof Error ? e.message : "Couldn't create a share link.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <View>
       <View className="flex-row items-center justify-between pt-2">
@@ -177,34 +253,111 @@ function RecordDetailView({
         </Text>
       </View>
 
-      <View className="mt-5 flex-row gap-3">
+      {/* Original document */}
+      {attachment ? (
+        <View className="mt-5 rounded-3xl border border-hairline bg-surface p-5">
+          <View className="flex-row items-center gap-3">
+            <View className="h-11 w-11 items-center justify-center rounded-xl bg-accent-light">
+              <Ionicons
+                name={
+                  attachment.mimeType.includes("pdf")
+                    ? "document-text-outline"
+                    : "image-outline"
+                }
+                size={20}
+                color={colors.accentDeep}
+              />
+            </View>
+            <View className="flex-1">
+              <Text
+                className="text-sm font-semibold text-text-primary"
+                numberOfLines={1}
+              >
+                {attachment.fileName}
+              </Text>
+              <Text className="text-xs text-text-muted">
+                Original document
+                {attachment.fileSize ? ` · ${formatBytes(attachment.fileSize)}` : ""}
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={openDocument}
+            disabled={busy !== null}
+            className="mt-4 flex-row items-center justify-center gap-2 rounded-2xl bg-accent py-3.5"
+          >
+            {busy === "open" ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Ionicons name="eye-outline" size={18} color="#FFFFFF" />
+            )}
+            <Text className="text-sm font-bold text-white">
+              {busy === "open" ? "Opening…" : "Open Document"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View className="mt-5 flex-row items-center gap-3 rounded-2xl border border-hairline bg-surface-muted px-4 py-4">
+          <Ionicons name="document-outline" size={18} color={colors.textMuted} />
+          <Text className="flex-1 text-xs text-text-muted">
+            No original document attached. This record stores extracted details only.
+          </Text>
+        </View>
+      )}
+
+      <View className="mt-3 flex-row gap-3">
         <TouchableOpacity
           activeOpacity={0.8}
-          onPress={() => onAction(`Shared "${record.title}" via secure link`)}
-          className="flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-hairline bg-surface py-3.5"
+          onPress={downloadDocument}
+          disabled={!attachment || busy !== null}
+          className={`flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-hairline bg-surface py-3.5 ${
+            !attachment ? "opacity-40" : ""
+          }`}
         >
-          <Ionicons name="share-outline" size={18} color={colors.textSecondary} />
-          <Text className="text-sm font-semibold text-text-secondary">Share</Text>
+          {busy === "download" ? (
+            <ActivityIndicator size="small" color={colors.textSecondary} />
+          ) : (
+            <Ionicons name="download-outline" size={18} color={colors.textSecondary} />
+          )}
+          <Text className="text-sm font-semibold text-text-secondary">
+            {busy === "download" ? "Saving…" : "Download"}
+          </Text>
         </TouchableOpacity>
         <TouchableOpacity
           activeOpacity={0.8}
-          onPress={() => onAction(`Downloaded "${record.title}" to device vault`)}
-          className="flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-hairline bg-surface py-3.5"
+          onPress={shareSecureLink}
+          disabled={!attachment || busy !== null}
+          className={`flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-hairline bg-surface py-3.5 ${
+            !attachment ? "opacity-40" : ""
+          }`}
         >
-          <Ionicons name="download-outline" size={18} color={colors.textSecondary} />
-          <Text className="text-sm font-semibold text-text-secondary">Download</Text>
+          {busy === "share" ? (
+            <ActivityIndicator size="small" color={colors.textSecondary} />
+          ) : (
+            <Ionicons name="share-outline" size={18} color={colors.textSecondary} />
+          )}
+          <Text className="text-sm font-semibold text-text-secondary">
+            {busy === "share" ? "Linking…" : "Share"}
+          </Text>
         </TouchableOpacity>
       </View>
 
       <TouchableOpacity
         activeOpacity={0.85}
-        onPress={() =>
-          onAction(`Cryptographic signature verified for "${record.title}"`)
-        }
-        className="mt-3 flex-row items-center justify-center gap-2 rounded-2xl bg-accent py-4"
+        onPress={onDelete}
+        disabled={deleting}
+        className="mt-3 flex-row items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 py-4"
       >
-        <Ionicons name="finger-print-outline" size={18} color="#FFFFFF" />
-        <Text className="text-sm font-bold text-white">Verify Signature</Text>
+        {deleting ? (
+          <ActivityIndicator size="small" color="#DC2626" />
+        ) : (
+          <Ionicons name="trash-outline" size={18} color="#DC2626" />
+        )}
+        <Text className="text-sm font-bold text-red-600">
+          {deleting ? "Deleting…" : "Delete Record"}
+        </Text>
       </TouchableOpacity>
     </View>
   );
@@ -304,6 +457,7 @@ export default function VaultScreen() {
     refetch,
     seedLoading,
   } = useVaultCategories();
+  const deleteRecord = useDeleteRecord();
   const [view, setView] = useState<ViewMode>("categories");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -387,6 +541,33 @@ export default function VaultScreen() {
     showBanner(`Sorted by ${next === "date" ? "Date" : next === "title" ? "Title" : "Status"}`);
   };
 
+  const confirmDelete = (record: VaultRecord) => {
+    Alert.alert(
+      "Delete record?",
+      `"${record.title}"${
+        record.attachment ? " and its stored document" : ""
+      } will be permanently removed from your vault. This cannot be undone.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () =>
+            deleteRecord.mutate(record, {
+              onSuccess: () => {
+                animate();
+                setView("category");
+                setSelectedRecordId(null);
+                showBanner(`Deleted "${record.title}" from your vault`);
+              },
+              onError: () =>
+                showBanner("Could not delete the record. Please try again."),
+            }),
+        },
+      ],
+    );
+  };
+
   const totalRecords = cats.reduce((s, c) => s + c.records.length, 0);
   const encryptedCount = cats.reduce(
     (s, c) => s + c.records.filter((r) => r.encrypted).length,
@@ -407,6 +588,8 @@ export default function VaultScreen() {
           categoryLabel={recordCtx.category.label}
           onBack={goBack}
           onAction={showBanner}
+          onDelete={() => confirmDelete(recordCtx.record)}
+          deleting={deleteRecord.isPending}
         />
       ) : view === "category" && selectedCategory ? (
         <CategoryDetailView

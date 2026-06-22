@@ -52,7 +52,8 @@
           "photosPermission": "HealthNode reads photos you choose so it can extract medical records into your vault.",
           "cameraPermission": "HealthNode uses the camera to scan medical documents and prescriptions."
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

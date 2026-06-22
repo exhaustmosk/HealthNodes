@@ -1,14 +1,16 @@
+import { Link, useRouter, type Href } from "expo-router";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 
 import { AccessRequestListItem } from "@/components/AccessRequestListItem";
 import { EmptyState, ErrorState, LoadingState } from "@/components/QueryStates";
 import { getQueryErrorMessage } from "@/lib/errors";
-import { QuickStatsRow } from "@/components/QuickStatsRow";
 import { ScreenShell } from "@/components/ScreenShell";
 import { SectionHeader } from "@/components/SectionHeader";
 import { SnapshotGrid } from "@/components/SnapshotGrid";
 import { VaultHeroCard } from "@/components/VaultHeroCard";
+import { colors } from "@/constants/theme";
 import {
   useDecideRequest,
   usePendingRequests,
@@ -18,7 +20,9 @@ import {
 import { RequestDetailView } from "@/src/screens/RequestDetailView";
 
 export default function DashboardScreen() {
+  const router = useRouter();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [decideError, setDecideError] = useState<string | null>(null);
 
   const profile = useProfile();
   const stats = useSnapshotStats();
@@ -31,14 +35,22 @@ export default function DashboardScreen() {
     return (
       <RequestDetailView
         request={selected}
-        onBack={() => setSelectedId(null)}
+        onBack={() => {
+          setSelectedId(null);
+          setDecideError(null);
+        }}
         deciding={decide.isPending}
-        onDecide={(decision) =>
+        decideError={decideError}
+        onDecide={(decision) => {
+          setDecideError(null);
           decide.mutate(
             { request: selected, decision },
-            { onSuccess: () => setSelectedId(null) },
-          )
-        }
+            {
+              onSuccess: () => setSelectedId(null),
+              onError: (e) => setDecideError(getQueryErrorMessage(e)),
+            },
+          );
+        }}
       />
     );
   }
@@ -76,27 +88,66 @@ export default function DashboardScreen() {
 
   return (
     <ScreenShell>
-      <View className="pt-2">
-        <Text className="text-2xl font-bold text-text-primary">
-          {profile.data?.greeting ?? "Welcome"},{" "}
-          {profile.data?.fullName ?? "there"}
-        </Text>
-        <Text className="mt-1 text-sm text-text-secondary">
-          You are in control of your health data.
-        </Text>
+      <View className="flex-row items-start justify-between pt-2">
+        <View className="flex-1 pr-3">
+          <Text className="text-2xl font-bold text-text-primary">
+            {profile.data?.greeting ?? "Welcome"},{" "}
+            {profile.data?.fullName ?? "there"}
+          </Text>
+          <Text className="mt-1 text-sm text-text-secondary">
+            You are in control of your health data.
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => router.push("/profile")}
+          hitSlop={8}
+          className="h-11 w-11 items-center justify-center rounded-full bg-accent-light active:opacity-80"
+          accessibilityRole="button"
+          accessibilityLabel="Open profile"
+        >
+          <Ionicons name="person-outline" size={22} color={colors.accentDeep} />
+        </Pressable>
       </View>
 
       <View className="mt-6">
         <VaultHeroCard />
       </View>
 
-      <View className="mt-4">
-        <QuickStatsRow
-          records={stats.data ? String(stats.data.records) : "—"}
-          permissions={stats.data ? String(stats.data.permissions) : "—"}
-          security={stats.data ? `${stats.data.securityScore}%` : "—"}
-        />
-      </View>
+      <Link href="/safety" asChild>
+        <Pressable
+          android_ripple={{ color: "rgba(13, 148, 136, 0.12)" }}
+          className="mt-4 w-full flex-row items-center gap-4 rounded-2xl border border-accent/25 bg-accent-light/40 p-4 active:opacity-90"
+        >
+          <View className="h-12 w-12 items-center justify-center rounded-xl bg-accent">
+            <Ionicons name="medkit" size={22} color="#FFFFFF" />
+          </View>
+          <View className="flex-1">
+            <Text className="text-base font-bold text-accent-deep">Clinical Safety Agent</Text>
+            <Text className="mt-0.5 text-xs leading-5 text-text-secondary">
+              Scan authorized prescriptions for interactions, duplicates, and allergy conflicts
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.accentDeep} />
+        </Pressable>
+      </Link>
+
+      <Link href={"/fraud" as Href} asChild>
+        <Pressable
+          android_ripple={{ color: "rgba(180, 83, 9, 0.12)" }}
+          className="mt-3 w-full flex-row items-center gap-4 rounded-2xl border border-hairline bg-amber-light/60 p-4 active:opacity-90"
+        >
+          <View className="h-12 w-12 items-center justify-center rounded-xl bg-amber">
+            <Ionicons name="eye" size={22} color="#FFFFFF" />
+          </View>
+          <View className="flex-1">
+            <Text className="text-base font-bold text-text-primary">Fraud Pattern Daemon</Text>
+            <Text className="mt-0.5 text-xs leading-5 text-text-secondary">
+              Detect doctor shopping, refill anomalies, duplicate Rx, and insurance fraud patterns
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.amber} />
+        </Pressable>
+      </Link>
 
       <View className="mt-8">
         <SectionHeader title="Recent Access Requests" action="See all" />

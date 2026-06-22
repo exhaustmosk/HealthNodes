@@ -6,30 +6,52 @@ export type PickedDocument = {
   mimeType: string;
 };
 
-export type AnalyzedDocument = {
+export type AnalyzedRecordItem = {
+  id: string;
   categorySlug: string;
   title: string;
   subtitle: string;
   provider: string;
   summary: string;
   tags: string[];
+  sectionLabel: string;
+  included: boolean;
+};
+
+export type DocumentAnalysis = {
+  items: AnalyzedRecordItem[];
+  documentType: string;
+  isComposite: boolean;
+  sectionLabels: string[];
+  usedOcr: boolean;
+  usedMock: boolean;
+  extractedChars: number;
+};
+
+/** @deprecated Use DocumentAnalysis — kept for single-record manual entry compat */
+export type AnalyzedDocument = AnalyzedRecordItem & {
   documentType: string;
   usedOcr: boolean;
   usedMock: boolean;
   extractedChars: number;
 };
 
+type VaultRecordApi = {
+  category_slug: string;
+  title: string;
+  subtitle: string;
+  provider: string;
+  summary: string;
+  tags: string[];
+};
+
 type IngestFileApiResponse = {
   result: {
     document_type: string;
-    vault_record: {
-      category_slug: string;
-      title: string;
-      subtitle: string;
-      provider: string;
-      summary: string;
-      tags: string[];
-    };
+    is_composite?: boolean;
+    section_labels?: string[];
+    vault_record: VaultRecordApi;
+    vault_records?: VaultRecordApi[];
     used_mock: boolean;
   };
   extracted_chars: number;
@@ -39,16 +61,34 @@ type IngestFileApiResponse = {
 
 export class IngestionError extends Error {}
 
-const TIMEOUT_MS = 60_000;
+const TIMEOUT_MS = 90_000;
+
+function mapVaultRecord(
+  vr: VaultRecordApi,
+  index: number,
+  sectionLabel: string,
+): AnalyzedRecordItem {
+  return {
+    id: `item-${index}-${Date.now()}`,
+    categorySlug: vr.category_slug,
+    title: vr.title ?? "",
+    subtitle: vr.subtitle ?? "",
+    provider: vr.provider ?? "",
+    summary: vr.summary ?? "",
+    tags: vr.tags ?? [],
+    sectionLabel,
+    included: true,
+  };
+}
 
 /**
- * Send a picked PDF/photo to the Python backend, which extracts text (with OCR
- * for scans/photos), classifies it, and returns autofill-ready fields.
+ * Send a picked PDF/photo to the Python backend. Composite clinical bundles
+ * return multiple vault record drafts (Rx, labs, allergies, etc.).
  */
 export async function analyzeDocument(
   file: PickedDocument,
   patientId: string,
-): Promise<AnalyzedDocument> {
+): Promise<DocumentAnalysis> {
   if (!isIngestConfigured) {
     throw new IngestionError(
       "Document AI backend isn't configured. Set EXPO_PUBLIC_INGEST_API_URL in .env to your PC's LAN IP (e.g. http://192.168.1.5:8000) and restart Expo.",
@@ -56,7 +96,6 @@ export async function analyzeDocument(
   }
 
   const form = new FormData();
-  // React Native FormData file shape.
   form.append("file", {
     uri: file.uri,
     name: file.name,
@@ -102,18 +141,24 @@ export async function analyzeDocument(
   }
 
   const data = (await response.json()) as IngestFileApiResponse;
-  const vr = data.result.vault_record;
+  const result = data.result;
+  const records =
+    result.vault_records && result.vault_records.length > 0
+      ? result.vault_records
+      : [result.vault_record];
+  const labels = result.section_labels ?? [];
+
+  const items = records.map((vr, i) =>
+    mapVaultRecord(vr, i, labels[i] ?? `Section ${i + 1}`),
+  );
 
   return {
-    categorySlug: vr.category_slug,
-    title: vr.title ?? "",
-    subtitle: vr.subtitle ?? "",
-    provider: vr.provider ?? "",
-    summary: vr.summary ?? "",
-    tags: vr.tags ?? [],
-    documentType: data.result.document_type,
+    items,
+    documentType: result.document_type,
+    isComposite: Boolean(result.is_composite) || items.length > 1,
+    sectionLabels: labels,
     usedOcr: data.used_ocr,
-    usedMock: data.result.used_mock,
+    usedMock: result.used_mock,
     extractedChars: data.extracted_chars,
   };
 }

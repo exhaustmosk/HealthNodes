@@ -1,3 +1,4 @@
+import "react-native-get-random-values";
 import "../global.css";
 
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -56,7 +57,7 @@ function AuthGate() {
       <View className="flex-1 justify-center bg-canvas px-6">
         <ErrorState message={configError} />
         <TouchableOpacity
-          onPress={() => signOut()}
+          onPress={() => void signOut().then(() => router.replace("/"))}
           activeOpacity={0.85}
           className="mt-4 items-center rounded-xl border border-hairline bg-surface py-3"
         >
@@ -82,7 +83,7 @@ function AuthGate() {
           onRetry={() => seed.refetch()}
         />
         <TouchableOpacity
-          onPress={() => signOut()}
+          onPress={() => void signOut().then(() => router.replace("/"))}
           activeOpacity={0.85}
           className="mt-4 items-center rounded-xl border border-hairline bg-surface py-3"
         >
@@ -103,6 +104,10 @@ function AuthGate() {
       <Stack.Screen name="signup" />
       <Stack.Screen name="upload" />
       <Stack.Screen name="consent" />
+      <Stack.Screen name="safety" />
+      <Stack.Screen name="fraud" />
+      <Stack.Screen name="notifications" />
+      <Stack.Screen name="profile" />
       <Stack.Screen name="(tabs)" />
     </Stack>
   );

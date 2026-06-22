@@ -17,6 +17,7 @@ import { RequestDetailView } from "@/src/screens/RequestDetailView";
 
 export default function RequestsScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [decideError, setDecideError] = useState<string | null>(null);
   const requests = usePendingRequests();
   const decide = useDecideRequest();
   const generate = useGenerateRequest();
@@ -27,14 +28,22 @@ export default function RequestsScreen() {
     return (
       <RequestDetailView
         request={selected}
-        onBack={() => setSelectedId(null)}
+        onBack={() => {
+          setSelectedId(null);
+          setDecideError(null);
+        }}
         deciding={decide.isPending}
-        onDecide={(decision) =>
+        decideError={decideError}
+        onDecide={(decision) => {
+          setDecideError(null);
           decide.mutate(
             { request: selected, decision },
-            { onSuccess: () => setSelectedId(null) },
-          )
-        }
+            {
+              onSuccess: () => setSelectedId(null),
+              onError: (e) => setDecideError(getQueryErrorMessage(e)),
+            },
+          );
+        }}
       />
     );
   }

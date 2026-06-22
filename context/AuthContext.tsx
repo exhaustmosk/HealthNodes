@@ -1,6 +1,7 @@
 import type { Session, User } from "@supabase/supabase-js";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
+import { queryClient } from "@/lib/queryClient";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 type SignUpArgs = {
@@ -79,7 +80,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       },
       async signOut() {
-        await supabase.auth.signOut();
+        // Clear local session immediately — don't wait on network.
+        setSession(null);
+        queryClient.clear();
+
+        if (!isSupabaseConfigured) return;
+
+        const { error } = await supabase.auth.signOut({ scope: "local" });
+        if (error) throw error;
       },
     }),
     [session, initializing],

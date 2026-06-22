@@ -48,6 +48,7 @@ class DocumentTypeEnum(str, Enum):
     LAB_REPORT = "LAB_REPORT"
     INSURANCE = "INSURANCE"
     ALLERGY_RECORD = "ALLERGY_RECORD"
+    COMPOSITE = "COMPOSITE"
 
 
 class ClassificationResult(BaseModel):
@@ -153,6 +154,9 @@ class IngestionResult(BaseModel):
     classification: ClassificationResult
     graph: GraphPayload
     vault_record: VaultRecordDraft
+    vault_records: list[VaultRecordDraft] = Field(default_factory=list)
+    is_composite: bool = False
+    section_labels: list[str] = Field(default_factory=list)
     used_mock: bool = False
     supabase_summary: Optional[dict[str, Any]] = None
 
@@ -538,11 +542,21 @@ def _extract_with_regex(raw_text: str, doc_type: DocumentTypeEnum) -> Extraction
 
     if doc_type == DocumentTypeEnum.PRESCRIPTION:
         med_match = re.search(
-            r"([A-Za-z][\w-]+(?:\s[\w-]+)?)\s+(\d+\s*(?:mg|mcg|g|iu|ml))",
+            r"(?:take|dispense|directed to take)\s+([A-Za-z][\w-]+(?:\s[\w-]+)?)\s+(\d+\s*(?:mg|mcg|g|iu|ml))",
             text,
             re.I,
         )
-        med = med_match.group(0) if med_match else "Unknown Medication"
+        if not med_match:
+            med_match = re.search(
+                r"([A-Za-z][\w-]+(?:\s[\w-]+)?)\s+(\d+\s*(?:mg|mcg|g|iu|ml))",
+                text,
+                re.I,
+            )
+        med = (
+            f"{med_match.group(1)} {med_match.group(2)}"
+            if med_match
+            else "Unknown Medication"
+        )
         prescriber = "Dr. Unknown"
         if m := re.search(r"(Dr\.\s+[A-Z][a-z]+(?:\s[A-Z][a-z]+)?)", text):
             prescriber = m.group(1)
@@ -619,9 +633,17 @@ def _extract_with_regex(raw_text: str, doc_type: DocumentTypeEnum) -> Extraction
 
     # ALLERGY_RECORD
     allergen = "Unknown Allergen"
-    if m := re.search(r"(?:allergy|allergic to|sensitivity to)[:\s]+([A-Za-z0-9 ]+)", text, re.I):
+    if m := re.search(
+        r"(?:allergy|allergic to|sensitivity to|hypersensitivity to)[:\s]+([A-Za-z0-9 ]+)",
+        text,
+        re.I,
+    ):
         allergen = m.group(1).strip().title()
-    elif m := re.search(r"\b(Penicillin|Shellfish|Latex|Peanuts|Ibuprofen)\b", text, re.I):
+    elif m := re.search(
+        r"\b(Penicillin|Shellfish|Latex|Peanuts|Ibuprofen|Aspirin|Sulfa)\b(?:\s+molecules?)?",
+        text,
+        re.I,
+    ):
         allergen = m.group(1).title()
     severity = "Moderate"
     if re.search(r"anaphylaxis|severe|critical", text, re.I):
@@ -816,8 +838,9 @@ def _build_allergy_graph(data: ExtractionPayload) -> GraphPayload:
 
 
 def _build_vault_draft(doc_type: DocumentTypeEnum, data: ExtractionPayload) -> VaultRecordDraft:
+    slug = DOC_TYPE_TO_VAULT_SLUG.get(doc_type, "timeline")
     return VaultRecordDraft(
-        category_slug=DOC_TYPE_TO_VAULT_SLUG[doc_type],
+        category_slug=slug,
         title=data.title or doc_type.value.replace("_", " ").title(),
         subtitle=data.subtitle,
         provider=data.provider,
@@ -827,12 +850,65 @@ def _build_vault_draft(doc_type: DocumentTypeEnum, data: ExtractionPayload) -> V
     )
 
 
-async def process_and_route_document(raw_text: str, patient_id: str) -> IngestionResult:
-    """
-    Orchestrator: classify → extract → build 5-tier graph → prepare vault draft.
+def _is_composite_clinical_document(raw_text: str) -> bool:
+    """Detect bundled clinical PDFs with multiple section types."""
+    bracket_headers = re.findall(r"\[[^\]]+\]", raw_text)
+    if len(bracket_headers) >= 2:
+        return True
+    text = raw_text.lower()
+    signals = 0
+    if re.search(r"\b(prescription|rx|dispense|refill|\d+\s*mg)\b", text):
+        signals += 1
+    if re.search(r"\b(lab|diagnostic|panel|ng/ml|reference interval|biomarker)\b", text):
+        signals += 1
+    if re.search(r"\b(allergy|allergic|hypersensitivity|anaphylaxis)\b", text):
+        signals += 1
+    if re.search(r"\b(insurance|policy|premium|member id)\b", text):
+        signals += 1
+    return signals >= 2
 
-    Uses Python 3.10+ match/case to route category-specific graph builders.
-    """
+
+def _split_clinical_sections(raw_text: str) -> list[tuple[str, str]]:
+    """Split on bracketed section headers like [PRESCRIPTION DATA]."""
+    text = raw_text.strip()
+    if not text:
+        return []
+
+    parts = re.split(r"(?=\[[^\]]+\])", text)
+    sections: list[tuple[str, str]] = []
+    for part in parts:
+        chunk = part.strip()
+        if not chunk:
+            continue
+        match = re.match(r"\[([^\]]+)\]\s*(.*)", chunk, re.DOTALL | re.IGNORECASE)
+        if match:
+            label = match.group(1).strip()
+            body = match.group(2).strip()
+            if body:
+                sections.append((label, body))
+    return sections
+
+
+def _infer_section_doc_type(label: str, body: str) -> DocumentTypeEnum:
+    blob = f"{label} {body}".lower()
+    if any(
+        k in blob
+        for k in ("allergy", "allergic", "hypersensitivity", "anaphylaxis", "immune manifest")
+    ):
+        return DocumentTypeEnum.ALLERGY_RECORD
+    if any(
+        k in blob
+        for k in ("lab", "diagnostic", "panel", "biomarker", "ng/ml", "reference interval")
+    ):
+        return DocumentTypeEnum.LAB_REPORT
+    if any(k in blob for k in ("insurance", "policy", "premium", "member id", "carrier")):
+        return DocumentTypeEnum.INSURANCE
+    if any(k in blob for k in ("prescription", "rx", "dispense", "refill", " mg", "tablet")):
+        return DocumentTypeEnum.PRESCRIPTION
+    return _rule_classify(body).document_type
+
+
+async def _process_single_document(raw_text: str, patient_id: str) -> IngestionResult:
     classification, classify_mock = await classify_incoming_document(raw_text)
     extraction, extract_mock = await _extract_entities(raw_text, classification.document_type)
 
@@ -856,8 +932,66 @@ async def process_and_route_document(raw_text: str, patient_id: str) -> Ingestio
         classification=classification,
         graph=graph,
         vault_record=vault_record,
+        vault_records=[vault_record],
+        is_composite=False,
+        section_labels=[],
         used_mock=classify_mock or extract_mock,
     )
+
+
+async def _process_composite_document(raw_text: str, patient_id: str) -> IngestionResult:
+    """Extract every clinical section from a bundled document into vault drafts."""
+    sections = _split_clinical_sections(raw_text)
+    if len(sections) < 2:
+        return await _process_single_document(raw_text, patient_id)
+
+    vault_records: list[VaultRecordDraft] = []
+    section_labels: list[str] = []
+    used_mock = False
+
+    for label, body in sections:
+        if len(body.strip()) < 12:
+            continue
+        doc_type = _infer_section_doc_type(label, body)
+        extraction, extract_mock = await _extract_entities(body, doc_type)
+        used_mock = used_mock or extract_mock
+        vault_records.append(_build_vault_draft(doc_type, extraction))
+        section_labels.append(label)
+
+    if len(vault_records) < 2:
+        return await _process_single_document(raw_text, patient_id)
+
+    classification = ClassificationResult(
+        document_type=DocumentTypeEnum.COMPOSITE,
+        confidence_reasoning=(
+            f"Composite clinical bundle — extracted {len(vault_records)} sections: "
+            f"{', '.join(section_labels)}."
+        ),
+    )
+
+    return IngestionResult(
+        patient_id=patient_id,
+        document_type=DocumentTypeEnum.COMPOSITE,
+        classification=classification,
+        graph=GraphPayload(),
+        vault_record=vault_records[0],
+        vault_records=vault_records,
+        is_composite=True,
+        section_labels=section_labels,
+        used_mock=used_mock,
+    )
+
+
+async def process_and_route_document(raw_text: str, patient_id: str) -> IngestionResult:
+    """
+    Orchestrator: detect composite bundles → split sections → extract each into
+    vault drafts, or classify/extract a single document type.
+    """
+    if _is_composite_clinical_document(raw_text):
+        composite = await _process_composite_document(raw_text, patient_id)
+        if composite.is_composite:
+            return composite
+    return await _process_single_document(raw_text, patient_id)
 
 
 # ---------------------------------------------------------------------------

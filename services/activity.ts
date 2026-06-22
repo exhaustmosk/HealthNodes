@@ -19,6 +19,7 @@ export async function fetchActivity(): Promise<ActivityItem[]> {
     subtitle: row.subtitle,
     type: row.type,
     time: timeAgo(row.created_at),
+    createdAt: row.created_at,
   }));
 }
 

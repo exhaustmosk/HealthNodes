@@ -19,6 +19,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from supabase import create_client
 
+from src.services.agent_chat import AgentChatRequest, AgentChatResponse, chat_with_agent
+from src.services.clinical_safety import (
+    ClinicalSafetyRequest,
+    ClinicalSafetyResult,
+    analyze_clinical_safety,
+)
+from src.services.fraud_detection import (
+    FraudDetectionRequest,
+    FraudDetectionResult,
+    analyze_fraud_patterns,
+)
+from src.services.crypto_verify import verify_patient_signature
 from src.services.document_text import (
     UnsupportedFileError,
     extract_text_from_upload,
@@ -68,6 +80,20 @@ class IngestFileResponse(BaseModel):
     extracted_chars: int
     used_ocr: bool
     page_count: int
+
+
+class VerifyAuthorizationRequest(BaseModel):
+    patient_id: str = Field(..., description="Supabase auth user UUID")
+    payload: dict = Field(..., description="Canonical authorization payload that was signed")
+    signature: str = Field(..., description="Base64 Ed25519 patient signature")
+    consent_id: Optional[str] = Field(None, description="Optional consent token id to cross-check")
+
+
+class VerifyAuthorizationResponse(BaseModel):
+    valid: bool
+    algorithm: str = "Ed25519"
+    patient_fingerprint: Optional[str] = None
+    message: str
 
 
 def _supabase():
@@ -167,3 +193,146 @@ async def demo_mock_all(patient_id: Optional[str] = None):
     pid = patient_id or "00000000-0000-0000-0000-000000000001"
     results = await run_mock_integration_demo(pid)
     return {"count": len(results), "results": results}
+
+
+@app.post("/verify-authorization", response_model=VerifyAuthorizationResponse)
+async def verify_authorization(body: VerifyAuthorizationRequest):
+    """
+    Verify a patient's Ed25519 signature on an authorization payload.
+
+    Hospitals, pharmacies, laboratories, and insurers call this before releasing
+    scoped access — no valid patient signature means no data access.
+    """
+    client = _supabase()
+    if client is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase not configured (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY).",
+        )
+
+    profile = (
+        client.table("profiles")
+        .select("public_key, key_fingerprint")
+        .eq("id", body.patient_id)
+        .maybe_single()
+        .execute()
+    )
+    row = profile.data
+    if not row or not row.get("public_key"):
+        return VerifyAuthorizationResponse(
+            valid=False,
+            message="Patient has no published signing key.",
+        )
+
+    valid = verify_patient_signature(body.payload, body.signature, row["public_key"])
+
+    if valid and body.consent_id:
+        consent = (
+            client.table("consent_tokens")
+            .select("status, expires_at, patient_signature, payload_hash")
+            .eq("id", body.consent_id)
+            .eq("user_id", body.patient_id)
+            .maybe_single()
+            .execute()
+        )
+        c = consent.data
+        if not c or c.get("status") != "active":
+            return VerifyAuthorizationResponse(
+                valid=False,
+                patient_fingerprint=row.get("key_fingerprint"),
+                message="Consent token is not active.",
+            )
+        if c.get("patient_signature") != body.signature:
+            return VerifyAuthorizationResponse(
+                valid=False,
+                patient_fingerprint=row.get("key_fingerprint"),
+                message="Signature does not match stored consent token.",
+            )
+
+    return VerifyAuthorizationResponse(
+        valid=valid,
+        patient_fingerprint=row.get("key_fingerprint"),
+        message=(
+            "Patient authorization signature verified."
+            if valid
+            else "Authorization signature verification failed."
+        ),
+    )
+
+
+@app.post("/clinical-safety/analyze", response_model=ClinicalSafetyResult)
+async def clinical_safety_analyze(body: ClinicalSafetyRequest):
+    """
+    Analyze authorized prescription and allergy history for medication safety risks.
+
+    The mobile app sends decrypted vault rows scoped to an active consent (or the
+    patient's full vault for self-service scans). Rule-based checks always run;
+    a local LLM may add supplementary findings when configured.
+    """
+    if body.consent_id:
+        client = _supabase()
+        if client is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Supabase not configured for consent verification.",
+            )
+        consent = (
+            client.table("consent_tokens")
+            .select("status, user_id")
+            .eq("id", body.consent_id)
+            .eq("user_id", body.patient_id)
+            .maybe_single()
+            .execute()
+        )
+        row = consent.data
+        if not row or row.get("status") != "active":
+            raise HTTPException(
+                status_code=403,
+                detail="Consent token is not active — cannot analyze authorized history.",
+            )
+
+    return await analyze_clinical_safety(body)
+
+
+@app.post("/fraud/analyze", response_model=FraudDetectionResult)
+async def fraud_analyze(body: FraudDetectionRequest):
+    """
+    Detect suspicious prescription patterns, refill anomalies, doctor shopping,
+    and insurance inconsistencies using privacy-preserving structured metadata.
+
+    Only drug names, dates, providers, and insurance fields are analyzed — never
+    raw document bodies or full clinical narratives.
+    """
+    if body.consent_id:
+        client = _supabase()
+        if client is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Supabase not configured for consent verification.",
+            )
+        consent = (
+            client.table("consent_tokens")
+            .select("status, user_id")
+            .eq("id", body.consent_id)
+            .eq("user_id", body.patient_id)
+            .maybe_single()
+            .execute()
+        )
+        row = consent.data
+        if not row or row.get("status") != "active":
+            raise HTTPException(
+                status_code=403,
+                detail="Consent token is not active — cannot analyze authorized history.",
+            )
+
+    return await analyze_fraud_patterns(body)
+
+
+@app.post("/agent/chat", response_model=AgentChatResponse)
+async def agent_chat(body: AgentChatRequest):
+    """
+    Follow-up Q&A about a completed Clinical Safety or Fraud scan.
+    The mobile app sends the scan report context + conversation history;
+    only structured findings are used — never raw vault documents.
+    """
+    return await chat_with_agent(body)

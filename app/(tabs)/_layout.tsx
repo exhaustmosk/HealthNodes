@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/components/AppHeader";
 import { colors } from "@/constants/theme";
+import { usePendingRequests } from "@/hooks/useHealthData";
 
 type IoniconName = keyof typeof Ionicons.glyphMap;
 
@@ -13,6 +14,11 @@ const TAB_BAR_TOP_PADDING = 6;
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const pendingRequests = usePendingRequests();
+  const requestBadge =
+    pendingRequests.data && pendingRequests.data.length > 0
+      ? pendingRequests.data.length
+      : undefined;
 
   const bottomPadding =
     insets.bottom > 0
@@ -80,6 +86,7 @@ export default function TabsLayout() {
         name="requests"
         options={{
           title: "Requests",
+          tabBarBadge: requestBadge,
           tabBarIcon: ({ color, size, focused }) => (
             <TabIcon
               name={focused ? "document-text" : "document-text-outline"}
@@ -111,20 +118,6 @@ export default function TabsLayout() {
           tabBarIcon: ({ color, size, focused }) => (
             <TabIcon
               name={focused ? "medkit" : "medkit-outline"}
-              color={color}
-              size={size}
-              focused={focused}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: "Profile",
-          tabBarIcon: ({ color, size, focused }) => (
-            <TabIcon
-              name={focused ? "person" : "person-outline"}
               color={color}
               size={size}
               focused={focused}

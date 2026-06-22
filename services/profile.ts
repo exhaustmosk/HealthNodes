@@ -26,6 +26,10 @@ function mapProfile(row: ProfileRow): Profile {
     greeting: row.greeting,
     securityScore: row.security_score,
     preferences: mapPreferences(row.preferences),
+    publicKey: row.public_key ?? null,
+    keyFingerprint: row.key_fingerprint ?? null,
+    keyAlgorithm: row.key_algorithm ?? null,
+    keyCreatedAt: row.key_created_at ?? null,
   };
 }
 

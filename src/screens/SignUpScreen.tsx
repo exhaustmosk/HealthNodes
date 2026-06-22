@@ -14,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/context/AuthContext";
 import { colors } from "@/constants/theme";
+import { generateAndStoreKeyPair, publishPublicKey, type PatientKeyInfo } from "@/services/keys";
 
 const RECOVERY_WORDS = [
   "anchor", "blue", "cipher", "delta", "ember", "flux", "guard", "helix",
@@ -46,6 +47,8 @@ export default function SignUpScreen({ onNavigateLogin }: SignUpScreenProps) {
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [keysGenerated, setKeysGenerated] = useState(false);
+  const [keyInfo, setKeyInfo] = useState<PatientKeyInfo | null>(null);
+  const [generatingKeys, setGeneratingKeys] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const seedPhrase = useMemo(() => generateRecoveryPhrase(), []);
@@ -68,8 +71,13 @@ export default function SignUpScreen({ onNavigateLogin }: SignUpScreenProps) {
     setIsLoading(true);
     try {
       await signUp({ email, password, fullName, healthHandle });
-      // If email confirmation is disabled, a session exists and the auth gate
-      // routes into the vault. Otherwise prompt the user to confirm.
+      if (keyInfo) {
+        try {
+          await publishPublicKey(keyInfo);
+        } catch {
+          /* published on first authenticated load via ensurePatientSigningKeys */
+        }
+      }
       setNotice(
         "Vault created. If email confirmation is enabled, confirm via the link we sent, then sign in.",
       );
@@ -77,6 +85,21 @@ export default function SignUpScreen({ onNavigateLogin }: SignUpScreenProps) {
       setError(e instanceof Error ? e.message : "Sign-up failed.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const generateKeys = async () => {
+    setError(null);
+    setGeneratingKeys(true);
+    try {
+      const info = await generateAndStoreKeyPair();
+      setKeyInfo(info);
+      setKeysGenerated(true);
+      setStep(3);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Key generation failed.");
+    } finally {
+      setGeneratingKeys(false);
     }
   };
 
@@ -228,19 +251,28 @@ export default function SignUpScreen({ onNavigateLogin }: SignUpScreenProps) {
 
               <TouchableOpacity
                 activeOpacity={0.85}
-                onPress={() => {
-                  setKeysGenerated(true);
-                  setStep(3);
-                }}
+                onPress={generateKeys}
+                disabled={generatingKeys}
                 className="mt-6 items-center rounded-2xl bg-accent py-4"
               >
-                <Text className="text-base font-bold text-white">Generate Secure Keys</Text>
+                {generatingKeys ? (
+                  <View className="flex-row items-center gap-2">
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <Text className="text-base font-bold text-white">
+                      Generating Ed25519 Keys…
+                    </Text>
+                  </View>
+                ) : (
+                  <Text className="text-base font-bold text-white">Generate Secure Keys</Text>
+                )}
               </TouchableOpacity>
 
-              {keysGenerated ? (
+              {keysGenerated && keyInfo ? (
                 <View className="mt-3 flex-row items-center justify-center gap-1">
                   <Ionicons name="checkmark-circle" size={16} color={colors.accent} />
-                  <Text className="text-xs font-medium text-accent">Keys ready</Text>
+                  <Text className="text-xs font-medium text-accent">
+                    Keys ready · fingerprint {keyInfo.fingerprint.slice(0, 8)}…
+                  </Text>
                 </View>
               ) : null}
             </View>
